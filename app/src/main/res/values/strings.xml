@@ -1,0 +1,234 @@
+<resources>
+    <string name="app_name">J.A.R.V.I.S</string>
+    <string name="app_brand_tagline">LOCAL ASSISTANT CONSOLE</string>
+    <string name="app_foundation_badge">FOUNDATION MODE</string>
+    <string name="app_voice_unconfigured">VOICE ENGINE NOT CONFIGURED</string>
+    <string name="app_version_label">Version %1$s (Build %2$d)</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_commands">Commands</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_settings">Settings</string>
+    <string name="cd_nav_icon">%1$s navigation tab</string>
+
+    <!-- Home -->
+    <string name="home_system_info_title">SYSTEM TELEMETRY</string>
+    <string name="home_subsystem_title">SUBSYSTEM STATUS</string>
+    <string name="home_shortcuts_title">CONTROL MODULES</string>
+    <string name="home_voice_engine_label">Voice Engine</string>
+    <string name="home_voice_engine_value">NOT CONFIGURED</string>
+    <string name="home_background_service_label">Background Service</string>
+    <string name="home_background_service_value">INACTIVE</string>
+    <string name="home_command_db_label">Command Registry</string>
+    <string name="home_command_db_value">EMPTY • PHASE 02</string>
+    <string name="home_operating_mode_label">Operating Mode</string>
+    <string name="home_operating_mode_value">LOCAL FIRST</string>
+    <string name="home_state_description">Microphone listening, wake-word detection, and device control are intentionally disabled in Foundation 1.0.</string>
+    <string name="home_shortcut_commands_sub">Manage local Room commands &amp; aliases</string>
+    <string name="home_shortcut_activity_sub">Execution log &amp; status layout</string>
+    <string name="home_shortcut_settings_sub">Identity, language &amp; permissions</string>
+    <string name="home_registry_title">LOCAL COMMAND REGISTRY</string>
+    <string name="home_registry_total">TOTAL</string>
+    <string name="home_registry_aliases">ALIASES</string>
+    <string name="home_registry_enabled">ENABLED</string>
+    <string name="home_registry_disabled">DISABLED</string>
+    <string name="cd_assistant_orb">J.A.R.V.I.S holographic core emblem in offline standby mode</string>
+
+    <!-- Device telemetry labels -->
+    <string name="telemetry_device">Device</string>
+    <string name="telemetry_android">Android OS</string>
+    <string name="telemetry_api">API Level</string>
+    <string name="telemetry_architecture">Architecture</string>
+    <string name="telemetry_package">Package ID</string>
+    <string name="telemetry_target_note">Target profile: Vivo Y19s Pro • Android 15 / 16 compatible</string>
+
+    <!-- Commands -->
+    <string name="commands_screen_title">COMMANDS</string>
+    <string name="commands_screen_subtitle">LOCAL ROOM REGISTRY • METADATA ONLY</string>
+    <string name="commands_search_placeholder">Search name, intent ID, alias, or app…</string>
+    <string name="commands_clear_search">Clear search</string>
+    <string name="commands_add_button">Add Command</string>
+    <string name="commands_empty_title">No matching commands found.</string>
+    <string name="commands_empty_body">Adjust your search or category filter, or add a new custom command to the local database.</string>
+    <string name="commands_empty_db_title">No commands registered yet.</string>
+    <string name="commands_empty_db_body">Create a command locally using the Add Command button. Device execution remains disabled until a future phase.</string>
+    <string name="commands_category_all">All</string>
+    <string name="commands_metadata_notice">Database definitions only. Voice matching and Android device actions are not active in Phase 02.</string>
+    <string name="commands_built_in">BUILT-IN</string>
+    <string name="commands_custom">CUSTOM</string>
+    <string name="commands_confirm_required">CONFIRMATION REQUIRED</string>
+    <string name="commands_delete_title">Delete Command?</string>
+    <string name="commands_delete_body">This permanently removes \"%1$s\" and its %2$d alias(es) from the local database.</string>
+    <string name="commands_delete_confirm">Delete</string>
+    <string name="commands_cancel">Cancel</string>
+    <string name="commands_save">Save Command</string>
+    <string name="commands_edit">Edit</string>
+    <string name="commands_built_in_protected">Built-in commands cannot be permanently deleted. You can disable them instead.</string>
+    <string name="commands_add_alias_hint">Add English alias phrase</string>
+    <string name="commands_add_alias_button">Add</string>
+    <string name="tester_title">COMMAND TESTER</string>
+    <string name="tester_simulation_banner">TEXT SIMULATION — MICROPHONE NOT ACTIVE</string>
+    <string name="tester_input_placeholder">Enter an English phrase to analyze…</string>
+    <string name="tester_analyze_button">Analyze</string>
+    <string name="tester_clear_button">Clear</string>
+    <string name="tester_examples_label">TRY AN EXAMPLE</string>
+    <string name="tester_execute_button">Execute</string>
+    <string name="tester_cancel_button">Cancel</string>
+    <string name="tester_action_preview_title">ACTION PREVIEW</string>
+    <string name="tester_execution_result_title">EXECUTION RESULT</string>
+    <string name="tester_open_settings_guidance">Open Accessibility Consent</string>
+
+    <!-- Phase 05 Foreground Voice Test -->
+    <string name="voice_test_title">VOICE TEST (OFFLINE)</string>
+    <string name="voice_test_foreground_banner">FOREGROUND VOICE TEST — BACKGROUND LISTENING NOT YET IMPLEMENTED</string>
+    <string name="voice_test_model_load">Load Model</string>
+    <string name="voice_test_model_unload">Unload Model</string>
+    <string name="voice_test_start">Start Recording</string>
+    <string name="voice_test_stop">Stop Recording</string>
+    <string name="voice_test_cancel">Cancel</string>
+    <string name="voice_test_analyze">Analyze Transcript</string>
+    <string name="voice_test_copy">Copy</string>
+    <string name="voice_test_clear">Clear</string>
+    <string name="voice_test_retry">Retry</string>
+    <string name="voice_test_partial_label">PARTIAL TRANSCRIPT</string>
+    <string name="voice_test_final_label">FINAL TRANSCRIPT</string>
+    <string name="voice_test_silence_warning">Low/zero audio detected. Check your device microphone or privacy toggle.</string>
+    <string name="voice_test_open_app_settings">Open App Settings</string>
+    <string name="mic_rationale_title">MICROPHONE ACCESS</string>
+    <string name="mic_rationale_primary">JARVIS needs microphone access to recognize English voice commands locally on your device.</string>
+    <string name="mic_rationale_allow">Grant Permission</string>
+    <string name="mic_rationale_deny">Not Now</string>
+    <string name="home_wake_word_status">BACKGROUND SERVICE: STOPPED</string>
+    <string name="home_bg_service_status_fmt">BACKGROUND SERVICE: %1$s</string>
+    <string name="home_voice_title">SPEECH RECOGNITION STATUS</string>
+    <string name="home_wake_word_title">WAKE WORD STATUS</string>
+
+    <!-- Phase 06 Foreground Wake Word Test (openWakeWord) -->
+    <string name="wake_word_title">WAKE WORD TEST (FOREGROUND)</string>
+    <string name="wake_word_foreground_banner">FOREGROUND-ONLY TEST — BACKGROUND WAKE SERVICE NOT CONFIGURED</string>
+    <string name="wake_word_model_missing_title">JARVIS WAKE WORD MODEL NOT INSTALLED</string>
+    <string name="wake_word_model_missing_body">Place Jarvis_20260313_215039.onnx renamed to jarvis.onnx inside app/src/main/assets/wakeword/jarvis.onnx and rebuild.</string>
+    <string name="wake_word_load_model">Load Model</string>
+    <string name="wake_word_start">Start Wake Word Test</string>
+    <string name="wake_word_stop">Stop Listening</string>
+    <string name="wake_word_unload">Unload Model</string>
+    <string name="wake_word_reset">Reset Test</string>
+    <string name="wake_word_detected_title">WAKE WORD DETECTED</string>
+    <string name="wake_word_detected_subtitle">J.A.R.V.I.S IS ACTIVE</string>
+    <string name="wake_word_detected_greeting">WELCOME, SIR.</string>
+    <string name="wake_word_detected_note">Visual greeting only. Spoken TTS audio and automatic command execution are disabled.</string>
+    <string name="wake_word_continue_voice_test">CONTINUE TO VOICE TEST</string>
+    <string name="wake_word_raw_score_note">Uncalibrated raw model score (not a probability or accuracy percentage).</string>
+    <string name="wake_word_mic_rationale_body">• Audio is processed strictly locally using openWakeWord.\n• No cloud streaming or remote wake servers are used.\n• Listening runs only in the foreground while this screen is visible.\n• The microphone is released immediately on detection, Stop, or app backgrounding.</string>
+    <string name="settings_section_wake_word">WAKE WORD ENGINE</string>
+    <string name="settings_wake_word_reset_defaults">Reset Defaults</string>
+    <string name="settings_wake_word_privacy_note">Local foreground testing only. No background microphone service, no audio upload, and no automatic command execution. Model license: personal and non-commercial use by default.</string>
+
+    <!-- Accessibility Service & Disclosure -->
+    <string name="accessibility_service_label">J.A.R.V.I.S Device Control</string>
+    <string name="accessibility_service_description">Executes only explicit global actions requested by you (Home, Lock Screen, Power Menu, and Media Play/Pause on API 36+). Never reads screen content, inspects apps, captures screenshots, performs gestures, or logs events.</string>
+    <string name="consent_title">ACCESSIBILITY DISCLOSURE</string>
+    <string name="consent_primary_statement">JARVIS uses Android Accessibility Service only to perform global device actions explicitly requested by you.</string>
+    <string name="consent_allowed_title">PERMITTED GLOBAL ACTIONS</string>
+    <string name="consent_privacy_title">STRICT PRIVACY GUARANTEES</string>
+    <string name="consent_disable_note">You can disable this service at any time in Android Settings &gt; Accessibility &gt; J.A.R.V.I.S Device Control. OPEN_APP commands work independently without Accessibility.</string>
+    <string name="consent_ack_checkbox">I understand and consent to opening Android Accessibility Settings to enable J.A.R.V.I.S manually.</string>
+    <string name="consent_proceed_button">Open Accessibility Settings</string>
+    <string name="consent_decline_button">Not Now</string>
+
+    <!-- Home Control Status -->
+    <string name="home_control_ready">DEVICE CONTROL READY</string>
+    <string name="home_control_disabled">ACCESSIBILITY DISABLED</string>
+    <string name="home_control_disconnected">ACCESSIBILITY DISCONNECTED</string>
+    <string name="home_control_title">DEVICE CONTROL STATUS</string>
+
+    <!-- Activity -->
+    <string name="activity_screen_title">ACTIVITY</string>
+    <string name="activity_screen_subtitle">LOCAL EXECUTION HISTORY LEDGER</string>
+    <string name="activity_empty_title">No activity recorded yet.</string>
+    <string name="activity_empty_body">Real device action attempts executed via the Command Tester will be recorded locally here. Interpretation-only runs are not logged.</string>
+    <string name="activity_legend_title">EXECUTION STATUS DESIGN</string>
+    <string name="activity_timestamp_title">TIMESTAMP SPECIFICATION</string>
+    <string name="activity_timestamp_format">Format: YYYY-MM-DD  HH:mm:ss  (Local Device Time)</string>
+    <string name="activity_timestamp_note">Records are stored locally in Room SQLite (execution_logs) with zero external transmission.</string>
+    <string name="activity_filter_all">All</string>
+    <string name="activity_status_completed">Completed</string>
+    <string name="activity_status_pending">Pending</string>
+    <string name="activity_status_failed">Failed</string>
+    <string name="activity_status_blocked">Blocked</string>
+    <string name="activity_filter_summary">Filter: %1$s • %2$d local entries</string>
+
+    <!-- Settings -->
+    <string name="settings_screen_title">SETTINGS</string>
+    <string name="settings_screen_subtitle">SYSTEM CONFIGURATION</string>
+    <string name="settings_section_identity">IDENTITY &amp; RUNTIME</string>
+    <string name="settings_section_device_control">DEVICE CONTROL</string>
+    <string name="settings_section_theme">VISUAL DESIGN SYSTEM</string>
+    <string name="settings_section_voice">VOICE &amp; FUTURE PHASES</string>
+    <string name="settings_section_permissions">PERMISSION OVERVIEW</string>
+    <string name="settings_section_about">ABOUT</string>
+    <string name="settings_assistant_name_label">Assistant Identity</string>
+    <string name="settings_assistant_name_value">J.A.R.V.I.S</string>
+    <string name="settings_language_label">Command Language</string>
+    <string name="settings_language_value">English (Only)</string>
+    <string name="settings_mode_label">Operating Mode</string>
+    <string name="settings_mode_value">Local First (Offline)</string>
+    <string name="settings_cloud_label">Cloud / External APIs</string>
+    <string name="settings_cloud_value">Disabled (Zero Dependency)</string>
+    <string name="settings_theme_label">Active Theme</string>
+    <string name="settings_theme_value">Stark Dark HUD • Electric Cyan</string>
+    <string name="settings_font_label">Typography</string>
+    <string name="settings_font_value">Orbitron / Space Grotesk / JetBrains Mono</string>
+    <string name="settings_permissions_summary">RECORD_AUDIO • POST_NOTIFICATIONS • FGS Microphone • PARTIAL_WAKE_LOCK</string>
+    <string name="settings_permissions_note">Declares RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, POST_NOTIFICATIONS (Android 13+), and WAKE_LOCK strictly for local offline wake word and Vosk command capture, plus the privacy-hardened AccessibilityService and narrow ACTION_MAIN / CATEGORY_LAUNCHER package queries. No INTERNET, BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW, QUERY_ALL_PACKAGES, or Device Admin permissions are declared.</string>
+    <string name="settings_about_title">J.A.R.V.I.S — v1.7.0 (Phase 08 Voice Response &amp; Audio)</string>
+    <string name="settings_about_body">Native Kotlin &amp; Jetpack Compose local-first assistant with Room SQLite v2, Command Intelligence Engine, Android Control Engine, offline Vosk English speech recognition, verified custom jarvis.onnx openWakeWord pipeline, an explicit user-started microphone Foreground Service, owner-provided greeting clip support, and strictly offline English (US) Android TextToSpeech responses.</string>
+    <string name="settings_phase_badge">ROADMAP</string>
+    <string name="settings_not_declared">NOT DECLARED</string>
+    <string name="settings_next_phase_note">Original owner-provided welcome_sir.wav (44.1 kHz stereo, 16-bit PCM WAV, 6.08 s) is bundled unmodified in app/src/main/assets/audio/. Local TTS never replaces the original greeting clip. Phase 09 remains deferred until explicitly authorized.</string>
+    <string name="settings_control_refresh">Refresh Status</string>
+    <string name="settings_control_review_consent">Review Consent &amp; Open Settings</string>
+    <string name="settings_control_limitations">Known limitations: microphone foreground service must be started while J.A.R.V.I.S is visible; background app launches may require foreground interaction on Android 16; screen-off detection and acoustic greeting/TTS validation require vivo V2507 hardware testing.</string>
+
+    <!-- Phase 07 Background Assistant Service -->
+    <string name="bg_panel_title">BACKGROUND ASSISTANT</string>
+    <string name="bg_start_button">START BACKGROUND ASSISTANT</string>
+    <string name="bg_stop_button">STOP BACKGROUND ASSISTANT</string>
+    <string name="bg_notif_rationale_title">NOTIFICATION ACCESS</string>
+    <string name="bg_notif_rationale_body">JARVIS requires notification access to show a persistent indication while background microphone listening is active.</string>
+    <string name="bg_notif_rationale_allow">Grant Notification Access</string>
+    <string name="bg_notif_open_settings">Open Notification Settings</string>
+    <string name="bg_screen_off_label">CONTINUE LISTENING WITH SCREEN OFF</string>
+    <string name="bg_screen_off_warning">Screen-off detection may increase battery consumption because JARVIS must keep the CPU available for local audio inference.</string>
+    <string name="bg_stop_critical_battery">Pause on Critically Low Battery</string>
+    <string name="bg_privacy_note">When started, the microphone listens locally for \"Jarvis\" and processes spoken commands strictly on-device with Vosk. No raw audio is saved or uploaded, and no cloud APIs are called. Stop anytime from Home or the persistent notification.</string>
+    <string name="bg_vivo_guide_title">VIVO FUNTOUCH OS BACKGROUND GUIDE</string>
+    <string name="bg_vivo_guide_body">Vivo battery management on vivo V2507 (Android 16) may restrict background apps. Review available options manually inside App Info:\n• Background power consumption\n• High background power usage\n• Auto-start (where available)\n• App battery restrictions\n• Background operation permissions\n\nSetting names vary by Funtouch OS release. JARVIS will never change system settings or silently restart after being stopped by Task Manager.</string>
+    <string name="bg_open_app_info">Open App Settings</string>
+    <string name="bg_manual_stop_note">Manual stop: tap STOP ASSISTANT in the persistent notification or STOP BACKGROUND ASSISTANT on Home. Task Manager termination stops the service permanently until you start it again.</string>
+    <string name="bg_notif_denied_note">Notification access is currently denied. Enable notifications in Android Settings so JARVIS can show the persistent microphone indicator while listening.</string>
+    <string name="bg_mic_rationale_body">JARVIS needs microphone access to listen locally for \"Jarvis\" and recognize spoken commands offline with Vosk while the foreground service is active. No audio is saved or uploaded.</string>
+
+    <!-- Phase 08 Voice Response & Audio Experience -->
+    <string name="voice_audio_section_title">VOICE &amp; AUDIO</string>
+    <string name="voice_audio_greeting_title">GREETING AUDIO (ORIGINAL CLIP)</string>
+    <string name="voice_audio_greeting_missing_guidance">Original greeting clip missing. Copy your supplied welcome_sir.wav (PCM 16-bit WAV) into app/src/main/assets/audio/welcome_sir.wav and rebuild. J.A.R.V.I.S will never substitute synthetic TTS for \"Welcome, sir.\"</string>
+    <string name="voice_audio_greeting_play">Play Original Greeting</string>
+    <string name="voice_audio_spoken_title">SPOKEN RESPONSES (OFFLINE TTS)</string>
+    <string name="voice_audio_enable_responses">Enable Spoken Responses</string>
+    <string name="voice_audio_offline_unavailable">No installed offline English (US) TTS voice was found. Network-required voices are strictly rejected to stay 100% local.</string>
+    <string name="voice_audio_install_voice_data">Install Offline Voice Data</string>
+    <string name="voice_audio_preview_voice">Preview Voice</string>
+    <string name="voice_audio_behavior_title">AUDIO BEHAVIOR</string>
+    <string name="voice_audio_respect_system_vol">Respect System Volume</string>
+    <string name="voice_audio_duck_media">Duck Other Media</string>
+    <string name="voice_audio_stop_on_shutdown">Stop Speech on Shutdown</string>
+    <string name="voice_audio_console_title">VOICE RESPONSE TEST CONSOLE</string>
+    <string name="voice_audio_test_tts">Test Offline TTS</string>
+    <string name="voice_audio_test_success">Test Command Success Response</string>
+    <string name="voice_audio_test_error">Test Error Response</string>
+    <string name="voice_audio_stop_playback">Stop Playback</string>
+    <string name="voice_audio_refresh">Refresh Audio Status</string>
+    <string name="voice_audio_privacy_note">Local audio only: greeting playback uses only the owner-provided welcome_sir.wav unmodified (never affected by TTS rate or pitch). Spoken responses use strictly installed offline English (US) Android TextToSpeech voices — zero cloud TTS, zero voice cloning, zero INTERNET permission.</string>
+</resources>

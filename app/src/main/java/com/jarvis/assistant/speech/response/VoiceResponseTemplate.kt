@@ -1,0 +1,74 @@
+package com.jarvis.assistant.speech.response
+
+import com.jarvis.assistant.device.control.ControlResult
+import com.jarvis.assistant.device.control.ControlResultStatus
+import com.jarvis.assistant.domain.model.CommandActionType
+
+/**
+ * Deterministic local English response templates mapped strictly from real [ControlResult] outcomes.
+ * Never claims success when an action failed, and NEVER generates a TTS "Welcome, sir." greeting.
+ */
+object VoiceResponseTemplate {
+
+    const val UNKNOWN_COMMAND = "I couldn't understand that command. Please try again."
+    const val AMBIGUOUS_COMMAND = "I found more than one matching command. Please open JARVIS to choose one."
+    const val AMBIGUOUS_APP = "I found more than one matching application. Please open JARVIS to choose one."
+    const val APP_NOT_INSTALLED = "That application is not installed, sir."
+    const val PERMISSION_REQUIRED = "I need additional permission to complete that action, sir."
+    const val ACTION_FAILURE = "I couldn't complete that request, sir."
+    const val COMMAND_SUCCESS = "Done, sir."
+    const val RETURN_HOME_SUCCESS = "Returning to the home screen, sir."
+    const val SCREEN_LOCK_SUCCESS = "Locking the screen, sir."
+    const val POWER_MENU_CONFIRMATION =
+        "Sir, do you want me to open the Android power menu? Please confirm using the notification."
+    const val POWER_MENU_OPEN_SUCCESS = "The power menu is now open, sir."
+    const val POWER_MENU_CANCELLED = "Power menu request cancelled, sir."
+    const val POWER_MENU_EXPIRED = "Confirmation expired. Power menu was not opened, sir."
+    const val COMMAND_DISABLED = "That command is currently disabled, sir."
+    const val TEST_TTS_PREVIEW = "All local speech systems are ready, sir."
+
+    fun forAppOpenSuccess(applicationName: String): String {
+        val cleanName = applicationName.trim().ifBlank { "the application" }
+        return "Opening $cleanName, sir."
+    }
+
+    fun forControlResult(result: ControlResult): String = when (result.status) {
+        ControlResultStatus.SUCCESS -> when (result.actionType) {
+            CommandActionType.OPEN_APP -> forAppOpenSuccess(
+                extractAppName(result.displayName),
+            )
+            CommandActionType.RETURN_HOME -> RETURN_HOME_SUCCESS
+            CommandActionType.LOCK_SCREEN -> SCREEN_LOCK_SUCCESS
+            CommandActionType.SHOW_POWER_MENU -> POWER_MENU_OPEN_SUCCESS
+            CommandActionType.MEDIA_PLAY_PAUSE -> COMMAND_SUCCESS
+            CommandActionType.CUSTOM -> COMMAND_SUCCESS
+        }
+        ControlResultStatus.CONFIRMATION_REQUIRED -> when (result.actionType) {
+            CommandActionType.SHOW_POWER_MENU -> POWER_MENU_CONFIRMATION
+            else -> "Please confirm ${result.displayName} in the notification, sir."
+        }
+        ControlResultStatus.AMBIGUOUS_APP -> AMBIGUOUS_APP
+        ControlResultStatus.APP_NOT_INSTALLED -> APP_NOT_INSTALLED
+        ControlResultStatus.SERVICE_DISABLED,
+        ControlResultStatus.SERVICE_NOT_CONNECTED,
+        ControlResultStatus.PERMISSION_REQUIRED,
+        -> PERMISSION_REQUIRED
+        ControlResultStatus.COMMAND_DISABLED -> COMMAND_DISABLED
+        ControlResultStatus.NEEDS_FOREGROUND_INTERACTION ->
+            "Please open JARVIS to complete that action, sir."
+        ControlResultStatus.UNSUPPORTED_ACTION,
+        ControlResultStatus.UNSUPPORTED_API,
+        ControlResultStatus.COMMAND_NOT_FOUND,
+        ControlResultStatus.EXECUTION_FAILED,
+        -> ACTION_FAILURE
+    }
+
+    private fun extractAppName(displayName: String): String =
+        displayName
+            .removePrefix("Open ")
+            .removePrefix("open ")
+            .removePrefix("Launch ")
+            .removePrefix("launch ")
+            .trim()
+            .ifBlank { displayName }
+}

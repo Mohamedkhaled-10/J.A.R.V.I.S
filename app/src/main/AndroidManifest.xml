@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Local speech recognition & wake word detection (zero network streaming). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Phase 07 explicit user-started microphone Foreground Service (local-only). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- Android 13+ persistent notification while background assistant is active. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Controlled PARTIAL_WAKE_LOCK strictly when screen-off listening is enabled by the user. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Narrow package visibility strictly for launchable apps and local TTS engines (NO QUERY_ALL_PACKAGES). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Required on Android 11+ (API 30–37) to bind and inspect local installed TextToSpeech engines. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Jarvis">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Jarvis">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Phase 07 non-exported local microphone Foreground Service (no boot receiver, no binding). -->
+        <service
+            android:name="com.jarvis.assistant.background.service.JarvisBackgroundAssistantService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Narrowly scoped Accessibility Service for explicit user-requested global actions only. -->
+        <service
+            android:name="com.jarvis.assistant.device.accessibility.JarvisAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/jarvis_accessibility_service" />
+        </service>
+    </application>
+
+</manifest>
