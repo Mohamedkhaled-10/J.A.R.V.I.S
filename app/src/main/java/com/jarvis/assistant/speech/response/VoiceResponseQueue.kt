@@ -33,6 +33,12 @@ class VoiceResponseQueue {
         if (pending.isEmpty()) null else pending.removeAt(0)
     }
 
+    fun removeByPriority(priority: PlaybackPriority): Int = synchronized(lock) {
+        val before = pending.size
+        pending.removeAll { it.priority == priority }
+        before - pending.size
+    }
+
     fun size(): Int = synchronized(lock) { pending.size }
 
     fun clear() = synchronized(lock) {

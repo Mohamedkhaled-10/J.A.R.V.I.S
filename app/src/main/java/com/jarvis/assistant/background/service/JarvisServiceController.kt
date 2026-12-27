@@ -102,6 +102,17 @@ class JarvisServiceController(
         }
     }
 
+    fun requestStandBy() {
+        val intent = Intent(appContext, JarvisBackgroundAssistantService::class.java).apply {
+            action = JarvisBackgroundAssistantService.ACTION_STAND_BY
+        }
+        try {
+            serviceStopper(intent)
+        } catch (_: Throwable) {
+            // Safe no-op if service is already stopped.
+        }
+    }
+
     fun requestStop() {
         val intent = Intent(appContext, JarvisBackgroundAssistantService::class.java).apply {
             action = JarvisBackgroundAssistantService.ACTION_STOP_ASSISTANT

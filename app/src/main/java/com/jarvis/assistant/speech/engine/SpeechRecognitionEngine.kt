@@ -21,6 +21,11 @@ data class SpeechEngineSnapshot(
     val elapsedMs: Long = 0L,
     val maxDurationMs: Long = AudioCaptureConfiguration.MAX_RECORDING_DURATION_MS,
     val silenceWarning: Boolean = false,
+    val recognitionMode: RecognitionMode = RecognitionMode.UNRESTRICTED_FALLBACK,
+    val grammarStatus: GrammarBuildStatus = GrammarBuildStatus.EMPTY,
+    val grammarPhraseCount: Int = 0,
+    val grammarError: String? = null,
+    val isCompactGrammar: Boolean = false,
 )
 
 /**
@@ -39,4 +44,8 @@ interface SpeechRecognitionEngine {
     fun cancelListening()
     fun clearTranscript()
     fun onAppBackgrounded()
+    suspend fun refreshGrammar() = refreshGrammar(forceAppRefresh = true)
+    suspend fun refreshGrammar(forceAppRefresh: Boolean) = Unit
+    suspend fun refreshGrammarIfNeeded() = Unit
+    fun invalidateCommandGrammar() = Unit
 }

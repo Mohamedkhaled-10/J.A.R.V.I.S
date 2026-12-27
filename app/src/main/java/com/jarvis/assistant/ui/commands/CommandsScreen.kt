@@ -46,7 +46,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,6 +57,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
@@ -91,8 +96,32 @@ fun CommandsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val extended = JarvisThemeTokens.extended
     val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val currentOnResumed by rememberUpdatedState(viewModel::onCommandsHostResumed)
+    val currentOnBackgrounded by rememberUpdatedState(viewModel::onCommandsHostBackgrounded)
+
+    // Single screen-level Activity lifecycle observer: LazyColumn item scrolling/disposal NEVER
+    // triggers onAppBackgrounded() or duplicate grammar refreshes.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                -> currentOnBackgrounded()
+                Lifecycle.Event.ON_RESUME -> currentOnResumed()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            currentOnBackgrounded()
+        }
+    }
+
+    val voiceTestItemIndex = 2 + if (wakeWordDetectionEngine != null) 1 else 0
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -107,7 +136,7 @@ fun CommandsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "commands_header") {
                 ScreenTitleHeader(
                     title = stringResource(R.string.commands_screen_title),
                     subtitle = stringResource(R.string.commands_screen_subtitle),
@@ -117,7 +146,7 @@ fun CommandsScreen(
             }
 
             // Honest metadata-only notice
-            item {
+            item(key = "commands_metadata_notice") {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = extended.goldSurface.copy(alpha = 0.55f),
@@ -144,11 +173,12 @@ fun CommandsScreen(
                 }
             }
 
-            // Phase 06 Foreground Wake Word Test (openWakeWord)
+            // Phase 06 Foreground Wake Word Test (openWakeWord) — scoped state collection
             if (wakeWordDetectionEngine != null) {
-                item {
+                item(key = "wake_word_test_card") {
+                    val wakeWordTestState by viewModel.wakeWordTestState.collectAsStateWithLifecycle()
                     WakeWordTestCard(
-                        state = uiState.wakeWordTestState,
+                        state = wakeWordTestState,
                         onToggleExpanded = viewModel::toggleWakeWordTestExpanded,
                         onLoadModel = viewModel::loadWakeWordModel,
                         onUnloadModel = viewModel::unloadWakeWordModel,
@@ -158,11 +188,12 @@ fun CommandsScreen(
                         onRefreshStatus = viewModel::refreshWakeWordStatus,
                         onPermissionDenied = viewModel::recordWakeWordPermissionDenial,
                         onOpenAppSettings = viewModel::openWakeWordPermissionSettings,
-                        onAppBackgrounded = viewModel::onWakeWordHostBackgrounded,
                         onContinueToVoiceTest = {
                             viewModel.continueFromWakeWordToVoiceTest()
-                            scope.launch {
-                                listState.animateScrollToItem(index = 3)
+                            if (speechRecognitionEngine != null) {
+                                scope.launch {
+                                    listState.animateScrollToItem(index = voiceTestItemIndex)
+                                }
                             }
                         },
                         onToggleDiagnosticsExpanded = viewModel::toggleWakeWordDiagnosticsExpanded,
@@ -174,11 +205,12 @@ fun CommandsScreen(
                 }
             }
 
-            // Phase 05 Foreground Offline Voice Test (Vosk)
+            // Phase 05 Foreground Offline Voice Test (Vosk) — scoped state collection
             if (speechRecognitionEngine != null) {
-                item {
+                item(key = "voice_test_card") {
+                    val voiceTestState by viewModel.voiceTestState.collectAsStateWithLifecycle()
                     VoiceTestCard(
-                        state = uiState.voiceTestState,
+                        state = voiceTestState,
                         onToggleExpanded = viewModel::toggleVoiceTestExpanded,
                         onLoadModel = viewModel::loadVoiceModel,
                         onUnloadModel = viewModel::unloadVoiceModel,
@@ -190,13 +222,12 @@ fun CommandsScreen(
                         onRefreshPermission = viewModel::refreshVoicePermission,
                         onPermissionDenied = viewModel::recordVoicePermissionDenial,
                         onOpenAppSettings = viewModel::openVoicePermissionSettings,
-                        onAppBackgrounded = viewModel::onVoiceHostBackgrounded,
                     )
                 }
             }
 
             // Local Text-Based Command Intelligence Tester with Manual Execution
-            item {
+            item(key = "command_tester_card") {
                 CommandTesterCard(
                     state = uiState.testerState,
                     onToggleExpanded = viewModel::toggleTesterExpanded,
@@ -212,7 +243,7 @@ fun CommandsScreen(
 
             // Feedback / Error banner
             if (uiState.feedbackMessage != null || uiState.errorMessage != null) {
-                item {
+                item(key = "commands_feedback_banner_item") {
                     val isError = uiState.errorMessage != null
                     val message = uiState.errorMessage ?: uiState.feedbackMessage.orEmpty()
                     val accent = if (isError) extended.statusDanger else extended.statusComplete
@@ -250,7 +281,7 @@ fun CommandsScreen(
             }
 
             // Search input
-            item {
+            item(key = "commands_search_input_item") {
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = viewModel::onSearchQueryChanged,
@@ -297,7 +328,7 @@ fun CommandsScreen(
             }
 
             // Category filter tabs (All, System, Applications, Media, General)
-            item {
+            item(key = "commands_category_filters_item") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -322,7 +353,7 @@ fun CommandsScreen(
             }
 
             // Compact summary strip
-            item {
+            item(key = "commands_summary_strip_item") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -344,7 +375,7 @@ fun CommandsScreen(
 
             // Content states
             if (uiState.isLoading) {
-                item {
+                item(key = "commands_loading_item") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -358,7 +389,7 @@ fun CommandsScreen(
                     }
                 }
             } else if (uiState.commands.isEmpty()) {
-                item {
+                item(key = "commands_empty_item") {
                     val isDbEmpty = uiState.summary.totalCommands == 0
                     HudPanel(
                         accentBorder = true,

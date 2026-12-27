@@ -6,6 +6,9 @@ import com.jarvis.assistant.device.control.ControlCapabilitiesSnapshot
 import com.jarvis.assistant.domain.model.FutureFeaturePreview
 import com.jarvis.assistant.domain.model.PermissionOverviewItem
 import com.jarvis.assistant.domain.model.ThemeSwatchItem
+import com.jarvis.assistant.notifications.access.NotificationAccessSnapshot
+import com.jarvis.assistant.notifications.model.AppNotificationConfigItem
+import com.jarvis.assistant.notifications.model.NotificationGlobalSettings
 import com.jarvis.assistant.speech.response.VoiceConfiguration
 import com.jarvis.assistant.speech.response.VoiceResponseSnapshot
 import com.jarvis.assistant.wakeword.model.WakeWordEngineSnapshot
@@ -27,4 +30,14 @@ data class SettingsUiState(
     val permissionsExpanded: Boolean = false,
     val showConsentDialog: Boolean = false,
     val settingsLaunchError: String? = null,
+    val notificationIntelligenceAvailable: Boolean = false,
+    val notificationAccessSnapshot: NotificationAccessSnapshot = NotificationAccessSnapshot(),
+    val notificationGlobalSettings: NotificationGlobalSettings = NotificationGlobalSettings(),
+    val notificationAppItems: List<AppNotificationConfigItem> = emptyList(),
+    val notificationAppSearchQuery: String = "",
+    val notificationHistoryCount: Int = 0,
+    val showNotificationAccessDisclosureDialog: Boolean = false,
+    val pendingPurgeAppItem: AppNotificationConfigItem? = null,
+    val showClearNotificationHistoryDialog: Boolean = false,
+    val notificationSettingsLaunchError: String? = null,
 )

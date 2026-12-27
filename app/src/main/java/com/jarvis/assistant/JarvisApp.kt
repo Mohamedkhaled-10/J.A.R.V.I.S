@@ -63,6 +63,10 @@ fun JarvisApp(
     notificationPermissionChecker: com.jarvis.assistant.background.state.NotificationPermissionChecker? = null,
     microphonePermissionManager: com.jarvis.assistant.speech.permissions.MicrophonePermissionManager? = null,
     audioOutputCoordinator: com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator? = null,
+    notificationAccessChecker: com.jarvis.assistant.notifications.access.NotificationAccessChecker? = null,
+    notificationPreferencesRepository: com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository? = null,
+    notificationHistoryRepository: com.jarvis.assistant.notifications.data.NotificationHistoryRepository? = null,
+    installedAppResolver: com.jarvis.assistant.device.apps.InstalledAppResolver? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val needsContainer = commandRepository == null ||
@@ -77,7 +81,11 @@ fun JarvisApp(
         serviceController == null ||
         notificationPermissionChecker == null ||
         microphonePermissionManager == null ||
-        audioOutputCoordinator == null
+        audioOutputCoordinator == null ||
+        notificationAccessChecker == null ||
+        notificationPreferencesRepository == null ||
+        notificationHistoryRepository == null ||
+        installedAppResolver == null
     val resolvedContainer = if (needsContainer) {
         androidx.compose.runtime.remember(context) {
             com.jarvis.assistant.di.JarvisAppContainer.getInstance(context)
@@ -98,6 +106,10 @@ fun JarvisApp(
     val activeNotifChecker = notificationPermissionChecker ?: resolvedContainer?.notificationPermissionChecker
     val activeMicPermManager = microphonePermissionManager ?: resolvedContainer?.microphonePermissionManager
     val activeAudioOutputCoordinator = audioOutputCoordinator ?: resolvedContainer?.audioOutputCoordinator
+    val activeNotifAccessChecker = notificationAccessChecker ?: resolvedContainer?.notificationAccessChecker
+    val activeNotifPrefsRepo = notificationPreferencesRepository ?: resolvedContainer?.notificationPreferencesRepository
+    val activeNotifHistoryRepo = notificationHistoryRepository ?: resolvedContainer?.notificationHistoryRepository
+    val activeInstalledAppResolver = installedAppResolver ?: resolvedContainer?.installedAppResolver
 
     JarvisTheme {
         val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -147,6 +159,10 @@ fun JarvisApp(
                             microphonePermissionManager = activeMicPermManager,
                             audioOutputCoordinator = activeAudioOutputCoordinator,
                             onNavigateToDestination = navigateToDestination,
+                            notificationAccessChecker = activeNotifAccessChecker,
+                            notificationPreferencesRepository = activeNotifPrefsRepo,
+                            notificationHistoryRepository = activeNotifHistoryRepo,
+                            installedAppResolver = activeInstalledAppResolver,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
@@ -184,6 +200,10 @@ fun JarvisApp(
                                 microphonePermissionManager = activeMicPermManager,
                                 audioOutputCoordinator = activeAudioOutputCoordinator,
                                 onNavigateToDestination = navigateToDestination,
+                                notificationAccessChecker = activeNotifAccessChecker,
+                                notificationPreferencesRepository = activeNotifPrefsRepo,
+                                notificationHistoryRepository = activeNotifHistoryRepo,
+                                installedAppResolver = activeInstalledAppResolver,
                             )
                         }
                     }

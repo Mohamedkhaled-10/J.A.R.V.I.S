@@ -58,6 +58,10 @@ import com.jarvis.assistant.background.state.NotificationPermissionChecker
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.domain.model.SubsystemStatusItem
 import com.jarvis.assistant.navigation.JarvisDestination
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.model.NotificationAccessStatus
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 
 @Composable
 fun HomeScreen(
@@ -73,6 +77,10 @@ fun HomeScreen(
     notificationPermissionChecker: NotificationPermissionChecker? = null,
     microphonePermissionManager: MicrophonePermissionManager? = null,
     modifier: Modifier = Modifier,
+    notificationAccessChecker: NotificationAccessChecker? = null,
+    notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    notificationHistoryRepository: NotificationHistoryRepository? = null,
+    onOpenNotificationHistory: () -> Unit = {},
     viewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.factory(
             foundationRepository = foundationRepository,
@@ -85,6 +93,9 @@ fun HomeScreen(
             serviceController = serviceController,
             notificationPermissionChecker = notificationPermissionChecker,
             microphonePermissionManager = microphonePermissionManager,
+            notificationAccessChecker = notificationAccessChecker,
+            notificationPreferencesRepository = notificationPreferencesRepository,
+            notificationHistoryRepository = notificationHistoryRepository,
         ),
     ),
 ) {
@@ -257,6 +268,7 @@ fun HomeScreen(
                     errorMessage = uiState.serviceStartError,
                     onStartClicked = viewModel::onStartBackgroundAssistantClicked,
                     onStopClicked = viewModel::onStopBackgroundAssistantClicked,
+                    onStandByClicked = viewModel::onStandByClicked,
                     onOpenNotificationSettings = viewModel::openNotificationSettings,
                 )
             }
@@ -503,6 +515,80 @@ fun HomeScreen(
                         },
                         showDivider = false,
                     )
+                }
+            }
+
+            // Phase 10 Notification Intelligence honest status card
+            item {
+                val access = uiState.notificationAccessSnapshot
+                val global = uiState.notificationGlobalSettings
+                HudPanel(
+                    accentBorder = access.accessGranted && global.masterEnabled,
+                    modifier = Modifier.testTag("home_notification_intelligence_panel"),
+                ) {
+                    HudSectionHeader(
+                        title = stringResource(R.string.notif_home_card_title),
+                        trailingLabel = if (global.masterEnabled) "ACTIVE" else "OFF BY DEFAULT",
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    KeyValueRow(
+                        label = "Notification Access",
+                        value = access.status.displayLabel,
+                        valueColor = when (access.status) {
+                            NotificationAccessStatus.GRANTED_CONNECTED -> extended.statusComplete
+                            NotificationAccessStatus.GRANTED_DISCONNECTED -> extended.statusAmber
+                            NotificationAccessStatus.CHECK_UNAVAILABLE -> extended.statusAmber
+                            NotificationAccessStatus.DENIED -> extended.statusOffline
+                        },
+                    )
+                    KeyValueRow(
+                        label = "Voice Auto-Announcements",
+                        value = if (global.masterEnabled && global.autoAnnounceEnabled) {
+                            "ENABLED (${global.lockScreenPolicy.displayLabel})"
+                        } else {
+                            "DISABLED"
+                        },
+                    )
+                    KeyValueRow(
+                        label = "Allowed Apps / History",
+                        value = "${uiState.notificationAllowedAppsCount} apps • ${uiState.notificationHistoryCount} saved",
+                        showDivider = false,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onOpenNotificationHistory,
+                            enabled = uiState.notificationIntelligenceAvailable,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, extended.cyanStroke),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_notif_open_history_button"),
+                        ) {
+                            Text(
+                                text = "History",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { onNavigate(JarvisDestination.SETTINGS) },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, extended.panelStroke),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_notif_configure_button"),
+                        ) {
+                            Text(
+                                text = "Configure",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
 

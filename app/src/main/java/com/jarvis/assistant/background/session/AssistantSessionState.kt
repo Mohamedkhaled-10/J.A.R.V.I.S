@@ -1,10 +1,11 @@
 package com.jarvis.assistant.background.session
 
 import com.jarvis.assistant.device.control.ControlResultStatus
+import com.jarvis.assistant.device.control.PendingAppLaunch
 import com.jarvis.assistant.domain.model.InterpretationResult
 
 /**
- * Exact lifecycle states for the Phase 07 microphone Foreground Service.
+ * Exact lifecycle states for the microphone Foreground Service.
  */
 enum class AssistantServiceState(
     val displayLabel: String,
@@ -25,6 +26,41 @@ enum class AssistantServiceState(
     RETURNING_TO_STANDBY("RETURNING TO STANDBY", isActive = true),
     PAUSED("PAUSED", isActive = true),
     ERROR("ERROR"),
+}
+
+/**
+ * Phase 09 service-owned continuous conversation state machine.
+ */
+enum class ConversationState(val displayLabel: String) {
+    SERVICE_STOPPED("Stopped"),
+    WAKE_WORD_STANDBY("Standby"),
+    INITIAL_GREETING("Initial Greeting"),
+    CONVERSATION_ACTIVE("Conversation Active"),
+    LISTENING_FOR_COMMAND("Listening"),
+    PROCESSING_COMMAND("Processing"),
+    SPEAKING_RESPONSE("Speaking"),
+    RETURNING_TO_STANDBY("Returning to Standby"),
+}
+
+/**
+ * User-selectable inactivity timeout options for continuous conversation mode.
+ * Default is [SECONDS_60]. [NEVER] disables automatic standby timeout.
+ */
+enum class ConversationTimeoutOption(
+    val label: String,
+    val timeoutMs: Long?,
+) {
+    SECONDS_30("30s", 30_000L),
+    SECONDS_60("60s", 60_000L),
+    SECONDS_90("90s", 90_000L),
+    SECONDS_120("120s", 120_000L),
+    NEVER("Never", null),
+    ;
+
+    companion object {
+        fun fromStoredName(raw: String?): ConversationTimeoutOption =
+            entries.firstOrNull { it.name == raw } ?: SECONDS_60
+    }
 }
 
 /**
@@ -68,6 +104,7 @@ data class BackgroundAssistantSettings(
     val continueListeningWithScreenOff: Boolean = false,
     val stopOnCriticalBattery: Boolean = true,
     val criticalBatteryPercent: Int = DEFAULT_CRITICAL_BATTERY_PERCENT,
+    val conversationTimeoutOption: ConversationTimeoutOption = ConversationTimeoutOption.SECONDS_60,
 ) {
     companion object {
         const val DEFAULT_CRITICAL_BATTERY_PERCENT = 15
@@ -79,6 +116,11 @@ data class BackgroundAssistantSettings(
  */
 data class BackgroundAssistantSnapshot(
     val serviceState: AssistantServiceState = AssistantServiceState.STOPPED,
+    val conversationState: ConversationState = ConversationState.SERVICE_STOPPED,
+    val hasPlayedInitialGreeting: Boolean = false,
+    val lastWakeAcknowledgement: String? = null,
+    val conversationTimeoutOption: ConversationTimeoutOption = ConversationTimeoutOption.SECONDS_60,
+    val pendingAppLaunch: PendingAppLaunch? = null,
     val micOwnership: BackgroundMicOwnershipState = BackgroundMicOwnershipState.MICROPHONE_RELEASED,
     val wakeWordStateLabel: String = "STOPPED",
     val speechEngineStateLabel: String = "IDLE",
@@ -108,5 +150,71 @@ data class BackgroundAssistantSnapshot(
     val voiceResponseStateLabel: String = "IDLE",
     val lastSpokenResponse: String? = null,
     val lastErrorMessage: String? = null,
+    val lastErrorCategory: CommandCaptureErrorCategory = CommandCaptureErrorCategory.NONE,
     val statusDetail: String? = null,
 )
+
+/**
+ * Privacy-safe typed error categories for background command capture and wake-to-Vosk handoff.
+ */
+enum class CommandCaptureErrorCategory(val displayLabel: String) {
+    NONE("NONE"),
+    WAKE_RELEASE_FAILED("WAKE_RELEASE_FAILED"),
+    MODEL_UNAVAILABLE("MODEL_UNAVAILABLE"),
+    PERMISSION_DENIED("PERMISSION_DENIED"),
+    MIC_OWNERSHIP_FAILED("MIC_OWNERSHIP_FAILED"),
+    AUDIO_RECORD_UNAVAILABLE("AUDIO_RECORD_UNAVAILABLE"),
+    AUDIO_RECORD_INIT_FAILED("AUDIO_RECORD_INIT_FAILED"),
+    AUDIO_RECORD_START_FAILED("AUDIO_RECORD_START_FAILED"),
+    AUDIO_READ_ERROR("AUDIO_READ_ERROR"),
+    RECOGNIZER_INIT_FAILED("RECOGNIZER_INIT_FAILED"),
+    ALREADY_CAPTURING("ALREADY_CAPTURING"),
+    GREETING_ERROR("GREETING_ERROR"),
+    UNEXPECTED_ERROR("UNEXPECTED_ERROR"),
+}
+
+/**
+ * Privacy-safe diagnostic event types for wake-to-Vosk handoff tracing.
+ * Never records raw PCM, speech transcripts, or notification contents.
+ */
+enum class HandoffDiagnosticEventType {
+    SESSION_STARTED,
+    ENTER_STANDBY,
+    STANDBY_SKIPPED_STALE,
+    WAKE_DETECTED,
+    WAKE_RELEASE_OK,
+    WAKE_RELEASE_FAILED,
+    MIC_OWNER_CHANGED,
+    GREETING_STARTED,
+    GREETING_COMPLETED,
+    GREETING_FAILED,
+    GREETING_CANCELLED,
+    ACK_STARTED,
+    ACK_COMPLETED,
+    VOSK_STARTING,
+    VOSK_LISTENING,
+    VOSK_CAPTURE_RESULT,
+    VOSK_CAPTURE_FAILED,
+    NOTIF_DRAIN_STARTED,
+    NOTIF_DRAIN_COMPLETED,
+    NOTIF_DRAIN_CANCELLED,
+    NOTIF_DRAIN_ABORTED_STALE,
+    STAND_BY_REQUESTED,
+    CONVERSATION_TIMEOUT,
+    SESSION_STOPPED,
+    SESSION_ERROR,
+}
+
+data class HandoffDiagnosticEvent(
+    val timestampMs: Long,
+    val sessionGen: Long,
+    val convGen: Long,
+    val eventType: HandoffDiagnosticEventType,
+    val serviceState: AssistantServiceState,
+    val conversationState: ConversationState,
+    val micOwner: BackgroundMicOwnershipState,
+    val errorCategory: CommandCaptureErrorCategory = CommandCaptureErrorCategory.NONE,
+    val resourceReleased: Boolean? = null,
+    val detail: String? = null,
+)
+

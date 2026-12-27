@@ -12,11 +12,17 @@ enum class ControlResultStatus(
     val isSuccess: Boolean = false,
 ) {
     SUCCESS("Success", isSuccess = true),
+    LAUNCH_REQUEST_DISPATCHED("Launch Requested", isSuccess = true),
     PERMISSION_REQUIRED("Permission Required"),
     SERVICE_NOT_CONNECTED("Service Disconnected"),
     SERVICE_DISABLED("Service Disabled"),
     APP_NOT_INSTALLED("App Not Installed"),
+    APP_DISABLED("App Disabled"),
+    NO_LAUNCHABLE_ACTIVITY("No Launchable Activity"),
+    INVALID_APP_NAME("Invalid App Name"),
     AMBIGUOUS_APP("Ambiguous App"),
+    LAUNCH_BLOCKED_OR_UNAVAILABLE("Launch Blocked"),
+    LAUNCH_FAILED("Launch Failed"),
     UNSUPPORTED_API("Unsupported API"),
     UNSUPPORTED_ACTION("Unsupported Action"),
     NEEDS_FOREGROUND_INTERACTION("Needs Foreground"),
@@ -25,6 +31,16 @@ enum class ControlResultStatus(
     COMMAND_NOT_FOUND("Command Not Found"),
     EXECUTION_FAILED("Execution Failed"),
 }
+
+/**
+ * User-mediated fallback metadata attached when Android blocks launching an app from background.
+ * Allows the persistent notification to expose a direct, explicit one-tap action.
+ */
+data class PendingAppLaunch(
+    val packageName: String,
+    val label: String,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
 
 /**
  * Origin of a recorded device execution.
@@ -51,6 +67,7 @@ data class ControlResult(
     val explanation: String,
     val source: ExecutionSource = ExecutionSource.TEXT_TEST,
     val ambiguousApps: List<InstalledAppModel> = emptyList(),
+    val pendingAppLaunch: PendingAppLaunch? = null,
 )
 
 /**

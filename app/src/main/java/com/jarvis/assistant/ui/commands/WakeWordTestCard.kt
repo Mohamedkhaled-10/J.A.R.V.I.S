@@ -44,7 +44,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,9 +58,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.jarvis.assistant.core.design.HudPanel
 import com.jarvis.assistant.core.design.HudSectionHeader
@@ -88,7 +84,6 @@ fun WakeWordTestCard(
     onRefreshStatus: () -> Unit,
     onPermissionDenied: (shouldShowRationale: Boolean) -> Unit,
     onOpenAppSettings: () -> Unit,
-    onAppBackgrounded: () -> Unit,
     onContinueToVoiceTest: () -> Unit,
     onToggleDiagnosticsExpanded: () -> Unit = {},
     onSelectDiagnosticAudioSource: (com.jarvis.assistant.wakeword.diagnostic.WakeWordAudioSourceOption) -> Unit = {},
@@ -99,7 +94,6 @@ fun WakeWordTestCard(
 ) {
     val extended = JarvisThemeTokens.extended
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     var showPermissionRationale by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -115,24 +109,6 @@ fun WakeWordTestCard(
                     AndroidMicrophonePermissionManager.PERMISSION,
                 )
             onPermissionDenied(shouldShowRationale)
-        }
-    }
-
-    // Strictly foreground-only: immediately stop listening when screen pauses, stops, or leaves composition.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP,
-                -> onAppBackgrounded()
-                Lifecycle.Event.ON_RESUME -> onRefreshStatus()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            onAppBackgrounded()
         }
     }
 
@@ -731,8 +707,12 @@ private fun formatWakeDuration(ms: Long): String {
 
 private fun formatScore(value: Float): String = String.format(Locale.US, "%.2f", value)
 
+private val wakeTimestampFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+}
+
 private fun formatWakeTimestamp(timestampMs: Long): String {
-    val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    val fmt = wakeTimestampFormatter.get() ?: SimpleDateFormat("HH:mm:ss", Locale.US)
     return fmt.format(Date(timestampMs))
 }
 

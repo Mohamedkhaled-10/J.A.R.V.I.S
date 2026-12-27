@@ -52,6 +52,11 @@ class JarvisBackgroundAssistantService : Service() {
         when (intent?.action) {
             ACTION_START_ASSISTANT -> handleStart()
             ACTION_STOP_ASSISTANT -> handleStop("Assistant stopped by user")
+            ACTION_STAND_BY -> {
+                if (coordinator.isRunning()) {
+                    coordinator.requestStandBy()
+                }
+            }
             ACTION_CONFIRM_PENDING -> {
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
                 val token = intent.getStringExtra(EXTRA_CONFIRM_TOKEN)
@@ -191,6 +196,7 @@ class JarvisBackgroundAssistantService : Service() {
     companion object {
         const val ACTION_START_ASSISTANT = "com.jarvis.assistant.action.START_BACKGROUND_ASSISTANT"
         const val ACTION_STOP_ASSISTANT = "com.jarvis.assistant.action.STOP_BACKGROUND_ASSISTANT"
+        const val ACTION_STAND_BY = "com.jarvis.assistant.action.STAND_BY_CONVERSATION"
         const val ACTION_CONFIRM_PENDING = "com.jarvis.assistant.action.CONFIRM_PENDING_ACTION"
         const val ACTION_CANCEL_PENDING = "com.jarvis.assistant.action.CANCEL_PENDING_ACTION"
         const val EXTRA_SESSION_ID = "extra_session_id"

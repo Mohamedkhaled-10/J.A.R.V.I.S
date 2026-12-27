@@ -7,6 +7,8 @@ import com.jarvis.assistant.device.control.ControlCapabilitiesSnapshot
 import com.jarvis.assistant.domain.model.AssistantState
 import com.jarvis.assistant.domain.model.CommandSummary
 import com.jarvis.assistant.domain.model.SubsystemStatusItem
+import com.jarvis.assistant.notifications.access.NotificationAccessSnapshot
+import com.jarvis.assistant.notifications.model.NotificationGlobalSettings
 
 data class HomeUiState(
     val assistantState: AssistantState = AssistantState.OFFLINE,
@@ -28,4 +30,9 @@ data class HomeUiState(
     val activityLogCount: Int = 0,
     val voiceEngineConfigured: Boolean = true,
     val backgroundWakeWordConfigured: Boolean = true,
+    val notificationIntelligenceAvailable: Boolean = false,
+    val notificationAccessSnapshot: NotificationAccessSnapshot = NotificationAccessSnapshot(),
+    val notificationGlobalSettings: NotificationGlobalSettings = NotificationGlobalSettings(),
+    val notificationAllowedAppsCount: Int = 0,
+    val notificationHistoryCount: Int = 0,
 )

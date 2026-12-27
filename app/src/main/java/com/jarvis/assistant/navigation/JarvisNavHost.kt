@@ -14,16 +14,23 @@ import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
 import com.jarvis.assistant.data.FoundationRepository
 import com.jarvis.assistant.data.execution.ExecutionHistoryRepository
+import com.jarvis.assistant.device.apps.InstalledAppResolver
 import com.jarvis.assistant.device.control.CommandExecutionCoordinator
 import com.jarvis.assistant.device.control.DeviceActionExecutor
 import com.jarvis.assistant.domain.interpreter.CommandInterpreter
 import com.jarvis.assistant.domain.repository.CommandRepository
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator
 import com.jarvis.assistant.ui.activity.ActivityScreen
 import com.jarvis.assistant.ui.commands.CommandsScreen
 import com.jarvis.assistant.ui.home.HomeScreen
+import com.jarvis.assistant.ui.notifications.NotificationHistoryScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
+
+const val ROUTE_NOTIFICATION_HISTORY = "notification_history"
 
 @Composable
 fun JarvisNavHost(
@@ -43,7 +50,17 @@ fun JarvisNavHost(
     audioOutputCoordinator: JarvisAudioOutputCoordinator? = null,
     onNavigateToDestination: (JarvisDestination) -> Unit,
     modifier: Modifier = Modifier,
+    notificationAccessChecker: NotificationAccessChecker? = null,
+    notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    notificationHistoryRepository: NotificationHistoryRepository? = null,
+    installedAppResolver: InstalledAppResolver? = null,
 ) {
+    val openNotificationHistory: () -> Unit = {
+        navController.navigate(ROUTE_NOTIFICATION_HISTORY) {
+            launchSingleTop = true
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = JarvisDestination.HOME.route,
@@ -75,6 +92,10 @@ fun JarvisNavHost(
                 serviceController = serviceController,
                 notificationPermissionChecker = notificationPermissionChecker,
                 microphonePermissionManager = microphonePermissionManager,
+                notificationAccessChecker = notificationAccessChecker,
+                notificationPreferencesRepository = notificationPreferencesRepository,
+                notificationHistoryRepository = notificationHistoryRepository,
+                onOpenNotificationHistory = openNotificationHistory,
             )
         }
         composable(JarvisDestination.COMMANDS.route) {
@@ -101,6 +122,19 @@ fun JarvisNavHost(
                 notificationPermissionChecker = notificationPermissionChecker,
                 microphonePermissionManager = microphonePermissionManager,
                 audioOutputCoordinator = audioOutputCoordinator,
+                notificationAccessChecker = notificationAccessChecker,
+                notificationPreferencesRepository = notificationPreferencesRepository,
+                notificationHistoryRepository = notificationHistoryRepository,
+                installedAppResolver = installedAppResolver,
+                onOpenNotificationHistory = openNotificationHistory,
+            )
+        }
+        composable(ROUTE_NOTIFICATION_HISTORY) {
+            NotificationHistoryScreen(
+                onBack = { navController.popBackStack() },
+                historyRepository = notificationHistoryRepository,
+                preferencesRepository = notificationPreferencesRepository,
+                accessChecker = notificationAccessChecker,
             )
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
@@ -42,6 +43,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
+import com.jarvis.assistant.background.session.ConversationState
+import com.jarvis.assistant.background.session.ConversationTimeoutOption
 import com.jarvis.assistant.core.design.HudPanel
 import com.jarvis.assistant.core.design.HudSectionHeader
 import com.jarvis.assistant.core.design.JarvisThemeTokens
@@ -74,6 +78,11 @@ fun VoiceResponseSettingsPanel(
     onToggleDuckOtherMedia: (Boolean) -> Unit,
     onToggleStopOnShutdown: (Boolean) -> Unit,
     onOpenInstallVoiceData: () -> Unit,
+    backgroundSnapshot: BackgroundAssistantSnapshot = BackgroundAssistantSnapshot(),
+    conversationTimeoutOption: ConversationTimeoutOption = ConversationTimeoutOption.SECONDS_60,
+    backgroundAvailable: Boolean = audioAvailable,
+    onSelectConversationTimeout: (ConversationTimeoutOption) -> Unit = {},
+    onStandByClicked: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extended = JarvisThemeTokens.extended
@@ -355,6 +364,114 @@ fun VoiceResponseSettingsPanel(
             enabled = audioAvailable,
             onCheckedChange = onToggleStopOnShutdown,
             testTag = "settings_stop_on_shutdown_switch",
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Section C2: Phase 09 Continuous Conversation Engine
+        Text(
+            text = stringResource(R.string.conversation_section_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        KeyValueRow(
+            label = "Conversation State",
+            value = backgroundSnapshot.conversationState.displayLabel,
+            valueColor = when (backgroundSnapshot.conversationState) {
+                ConversationState.LISTENING_FOR_COMMAND,
+                ConversationState.CONVERSATION_ACTIVE,
+                ConversationState.INITIAL_GREETING,
+                ConversationState.SPEAKING_RESPONSE,
+                -> extended.statusComplete
+                ConversationState.PROCESSING_COMMAND,
+                ConversationState.RETURNING_TO_STANDBY,
+                -> MaterialTheme.colorScheme.primary
+                ConversationState.WAKE_WORD_STANDBY -> MaterialTheme.colorScheme.secondary
+                ConversationState.SERVICE_STOPPED -> extended.textMuted
+            },
+        )
+        KeyValueRow(
+            label = "Inactivity Timeout",
+            value = conversationTimeoutOption.label,
+            valueColor = MaterialTheme.colorScheme.onSurface,
+        )
+        KeyValueRow(
+            label = "Initial Greeting (Session)",
+            value = if (backgroundSnapshot.hasPlayedInitialGreeting) "Played (once)" else "Pending next wake",
+            showDivider = false,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.conversation_timeout_label),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ConversationTimeoutOption.entries.forEach { option ->
+                val selected = conversationTimeoutOption == option
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectConversationTimeout(option) },
+                    enabled = backgroundAvailable,
+                    label = {
+                        Text(
+                            text = option.label,
+                            maxLines = 1,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_conversation_timeout_${option.name.lowercase(Locale.US)}"),
+                )
+            }
+        }
+        val canStandBy = backgroundSnapshot.serviceState.isActive &&
+            backgroundSnapshot.conversationState != ConversationState.WAKE_WORD_STANDBY &&
+            backgroundSnapshot.conversationState != ConversationState.SERVICE_STOPPED
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onStandByClicked,
+            enabled = backgroundAvailable && canStandBy,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(
+                1.dp,
+                if (canStandBy) extended.cyanStroke else extended.panelStroke,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("settings_conversation_standby_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PauseCircleOutline,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.bg_standby_button),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.conversation_standby_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = extended.textMuted,
         )
 
         Spacer(modifier = Modifier.height(12.dp))

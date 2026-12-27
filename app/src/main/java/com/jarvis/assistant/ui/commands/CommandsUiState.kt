@@ -73,10 +73,20 @@ data class CommandTesterState(
         }
 }
 
+data class VoiceDiagnosticsUiState(
+    val primaryTranscript: String = "",
+    val alternatives: List<com.jarvis.assistant.speech.model.SpeechAlternative> = emptyList(),
+    val selectedTranscript: String? = null,
+    val selectionReason: com.jarvis.assistant.speech.model.CandidateSelectionReason? = null,
+    val interpretationSummary: String = "",
+    val acceptanceStatus: com.jarvis.assistant.speech.integration.TranscriptAcceptanceStatus? = null,
+)
+
 data class VoiceTestUiState(
     val isExpanded: Boolean = true,
     val snapshot: com.jarvis.assistant.speech.engine.SpeechEngineSnapshot =
         com.jarvis.assistant.speech.engine.SpeechEngineSnapshot(),
+    val lastAnalysisDiagnostics: VoiceDiagnosticsUiState? = null,
 )
 
 data class WakeWordTestUiState(

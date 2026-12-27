@@ -132,13 +132,13 @@ class ControlEngineTest {
     }
 
     @Test
-    fun openApp_withInvalidPackage_returnsAppNotInstalled() {
+    fun openApp_withInvalidPackage_returnsInvalidAppName() {
         runBlocking {
             fakeExecutor.resolveResult = AppResolutionResult.InvalidPackage("not-a-valid-package")
             val interp = interpreter.interpretFromDatabase("Open Spotify")
             val result = coordinator.execute(interp)
 
-            assertEquals(ControlResultStatus.APP_NOT_INSTALLED, result.status)
+            assertEquals(ControlResultStatus.INVALID_APP_NAME, result.status)
             assertTrue(fakeExecutor.launchedPackages.isEmpty())
         }
     }

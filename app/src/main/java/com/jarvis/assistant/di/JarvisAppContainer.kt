@@ -29,9 +29,26 @@ import com.jarvis.assistant.device.control.CommandExecutionCoordinator
 import com.jarvis.assistant.device.control.DeviceActionExecutor
 import com.jarvis.assistant.domain.interpreter.CommandInterpreter
 import com.jarvis.assistant.domain.repository.CommandRepository
+import com.jarvis.assistant.notifications.access.AndroidNotificationAccessManager
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.crypto.AndroidKeyStoreContentCrypto
+import com.jarvis.assistant.notifications.crypto.NotificationContentCrypto
+import com.jarvis.assistant.notifications.data.LegacyNotificationMigrationResult
+import com.jarvis.assistant.notifications.data.NotificationDatabase
+import com.jarvis.assistant.notifications.data.NotificationHistoryDatabaseMigrator
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepositoryImpl
+import com.jarvis.assistant.notifications.policy.AndroidDeviceLockStateProvider
+import com.jarvis.assistant.notifications.policy.DeviceLockStateProvider
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
+import com.jarvis.assistant.notifications.prefs.SharedPrefsNotificationPreferencesStore
+import com.jarvis.assistant.notifications.service.NotificationProcessingCoordinator
+import com.jarvis.assistant.notifications.voice.NotificationVoiceQueryHandler
 import com.jarvis.assistant.speech.audio.AndroidAudioCaptureController
 import com.jarvis.assistant.speech.audio.AudioOwnershipCoordinator
 import com.jarvis.assistant.speech.engine.SpeechRecognitionEngine
+import com.jarvis.assistant.speech.engine.VoiceCommandGrammarProvider
+import com.jarvis.assistant.speech.engine.VoskRecognizerFactory
 import com.jarvis.assistant.speech.engine.VoskRecognizerSession
 import com.jarvis.assistant.speech.engine.VoskSpeechModelManager
 import com.jarvis.assistant.speech.engine.VoskSpeechRecognitionEngine
@@ -87,6 +104,15 @@ class JarvisAppContainer(
     val greetingAudioManager: GreetingAudioManager? = null,
     val voiceResponseEngine: AndroidTextToSpeechEngine? = null,
     val audioOutputCoordinator: JarvisAudioOutputCoordinator? = null,
+    val notificationAccessChecker: NotificationAccessChecker? = null,
+    val notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    val notificationContentCrypto: NotificationContentCrypto? = null,
+    val notificationHistoryRepository: NotificationHistoryRepository? = null,
+    val notificationProcessingCoordinator: NotificationProcessingCoordinator? = null,
+    val notificationVoiceQueryHandler: NotificationVoiceQueryHandler? = null,
+    val deviceLockStateProvider: DeviceLockStateProvider? = null,
+    val installedAppResolver: com.jarvis.assistant.device.apps.InstalledAppResolver? = null,
+    val notificationMigrationResult: LegacyNotificationMigrationResult? = null,
 ) {
     val wakeWordSessionCoordinator: WakeWordSessionCoordinator? =
         wakeWordDetectionEngine?.let { WakeWordSessionCoordinator(it) }
@@ -102,16 +128,43 @@ class JarvisAppContainer(
             return instance ?: synchronized(this) {
                 instance ?: run {
                     val appContext = context.applicationContext
-                    val database = JarvisDatabase.getInstance(appContext)
+                    // Phase 10.1: Dedicated backup-excluded notification DB & crash-safe relocation
+                    // MUST run before JarvisDatabase.getInstance so MIGRATION_3_4 never drops uncopied rows.
+                    val notifCrypto = AndroidKeyStoreContentCrypto()
+                    val notificationDatabase = NotificationDatabase.getInstance(appContext)
+                    val notifMigrationPrefs = appContext.getSharedPreferences(
+                        SharedPrefsNotificationPreferencesStore.PREFS_NAME,
+                        Context.MODE_PRIVATE,
+                    )
+                    val notifMigrationResult = NotificationHistoryDatabaseMigrator.migrateIfNeeded(
+                        context = appContext,
+                        legacyDbName = JarvisDatabase.DATABASE_NAME,
+                        targetDatabase = notificationDatabase,
+                        contentCrypto = notifCrypto,
+                        prefs = notifMigrationPrefs,
+                    )
+                    val database = JarvisDatabase.getInstance(
+                        context = appContext,
+                        isLegacyNotificationCopyVerified = { notifMigrationResult.canDropLegacyTable },
+                        onLegacyTableDropped = {
+                            NotificationHistoryDatabaseMigrator.markLegacyTableRemoved(notifMigrationPrefs)
+                        },
+                    )
                     val commandRepo = CommandRepositoryImpl(database)
                     val historyRepo = ExecutionHistoryRepositoryImpl(database)
+                    val lifecycleManager = ServiceLifecycleManager()
+                    val installedAppResolver = AndroidInstalledAppResolver(appContext)
+                    val appLauncher = AndroidApplicationLauncher(
+                        context = appContext,
+                        isAppVisible = lifecycleManager::isActivityVisible,
+                    )
                     val controlEngine = AndroidControlEngine(
-                        appResolver = AndroidInstalledAppResolver(appContext),
-                        appLauncher = AndroidApplicationLauncher(appContext),
+                        appResolver = installedAppResolver,
+                        appLauncher = appLauncher,
                         accessibilityExecutor = AndroidAccessibilityActionExecutor(appContext),
                     )
                     val interpreter = CommandInterpreter(commandRepo)
-                    val bridge = SpeechCommandBridge(interpreter)
+                    val bridge = SpeechCommandBridge(interpreter, installedAppResolver)
                     val executionCoord = CommandExecutionCoordinator(
                         commandRepository = commandRepo,
                         deviceExecutor = controlEngine,
@@ -120,15 +173,48 @@ class JarvisAppContainer(
                     val permissionManager = AndroidMicrophonePermissionManager(appContext)
                     val audioOwnership = AudioOwnershipCoordinator()
 
-                    // Phase 05: Shared lazy Vosk model manager (reused by both Voice Test & BG Service)
+                    // Phase 10: Local Notification Preferences (declared early so grammar refreshes on rule edits)
+                    val notifAccessMgr = AndroidNotificationAccessManager(appContext)
+                    val notifPrefsStore = SharedPrefsNotificationPreferencesStore(appContext)
+                    var grammarProviderRef: VoiceCommandGrammarProvider? = null
+                    val notifPrefsRepo = NotificationPreferencesRepository(
+                        store = notifPrefsStore,
+                        excludedSelfPackageName = appContext.packageName,
+                        onRulesChanged = { grammarProviderRef?.invalidateCommands() },
+                    )
+
+                    // Phase 05 + 08 Refinement: Shared lazy Vosk model manager, dynamic command
+                    // grammar provider, and recognizer factory reused by both Voice Test & BG Service.
                     val voskModelManager = VoskSpeechModelManager(appContext)
+                    val grammarProvider = VoiceCommandGrammarProvider(
+                        commandRepository = commandRepo,
+                        installedAppResolver = installedAppResolver,
+                        notificationPreferencesRepository = notifPrefsRepo,
+                    ).also { grammarProviderRef = it }
+                    val voskRecognizerFactory = VoskRecognizerFactory.native()
                     val audioController = AndroidAudioCaptureController(permissionManager)
                     val speechEngine = VoskSpeechRecognitionEngine(
                         modelManager = voskModelManager,
                         audioCaptureController = audioController,
                         permissionManager = permissionManager,
-                        sessionFactory = { model, sampleRate -> VoskRecognizerSession(model, sampleRate) },
+                        sessionFactory = { model, sampleRate ->
+                            VoskRecognizerSession(
+                                model = model,
+                                sampleRateHz = sampleRate,
+                                grammarSnapshot = grammarProvider.currentSnapshot(),
+                                factory = voskRecognizerFactory,
+                            )
+                        },
                         audioOwnershipCoordinator = audioOwnership,
+                        grammarProvider = grammarProvider,
+                        grammarAwareSessionFactory = { model, sampleRate, grammarSnapshot ->
+                            VoskRecognizerSession(
+                                model = model,
+                                sampleRateHz = sampleRate,
+                                grammarSnapshot = grammarSnapshot,
+                                factory = voskRecognizerFactory,
+                            )
+                        },
                     )
 
                     // Phase 06: Shared wake word configuration, model manager & diagnostic tracker
@@ -150,12 +236,17 @@ class JarvisAppContainer(
                         diagnosticTracker = wakeWordDiagnosticTracker,
                     )
 
-                    // Phase 07: Background listening service components (never auto-started)
-                    val lifecycleManager = ServiceLifecycleManager()
+                    // Phase 07/09: Background listening service components (never auto-started)
                     val notificationPermChecker = AndroidNotificationPermissionChecker(appContext)
                     val bgSettingsStore = SharedPrefsBackgroundSettingsStore(appContext)
                     val bgRepository = BackgroundAssistantRepository(bgSettingsStore)
-                    val bgNotificationManager = JarvisNotificationManager(appContext)
+                    val bgNotificationManager = JarvisNotificationManager(
+                        context = appContext,
+                        factory = com.jarvis.assistant.background.notification.JarvisNotificationFactory(
+                            context = appContext,
+                            launchIntentProvider = appLauncher::buildLaunchIntent,
+                        ),
+                    )
                     val wakeLockController = PartialWakeLockController(
                         provider = AndroidPartialWakeLockProvider(appContext),
                     )
@@ -173,6 +264,8 @@ class JarvisAppContainer(
                     )
                     val bgCommandCaptureSession = VoskBackgroundCommandCaptureSession(
                         modelManager = voskModelManager,
+                        grammarProvider = grammarProvider,
+                        recognizerFactory = voskRecognizerFactory,
                     )
                     val bgServiceController = JarvisServiceController(
                         context = appContext,
@@ -202,7 +295,34 @@ class JarvisAppContainer(
                         )
                     }
 
+                    val notifHistoryRepo = NotificationHistoryRepositoryImpl(
+                        database = notificationDatabase,
+                        preferencesRepository = notifPrefsRepo,
+                        contentCrypto = notifCrypto,
+                    )
+                    val lockStateProvider = AndroidDeviceLockStateProvider(appContext)
+
                     lateinit var containerRef: JarvisAppContainer
+                    lateinit var bgCoordinatorRef: BackgroundAssistantCoordinator
+                    val notifProcessingCoord = NotificationProcessingCoordinator(
+                        accessChecker = notifAccessMgr,
+                        preferencesRepository = notifPrefsRepo,
+                        historyRepository = notifHistoryRepo,
+                        lockStateProvider = lockStateProvider,
+                        isBackgroundAssistantActive = { bgCoordinatorRef.isRunning() },
+                        backgroundAssistantStartedAtMs = { bgCoordinatorRef.startedAtMs() },
+                        isSpokenResponsesEnabled = { audioOutputCoord.configuration.value.spokenResponsesEnabled },
+                        onAnnouncementQueued = { bgCoordinatorRef.notifyNotificationQueued() },
+                        onStopNotificationSpeechOnly = { audioOutputCoord.stopNotificationPlaybackOnly() },
+                    )
+                    val notifVoiceQueryHandler = NotificationVoiceQueryHandler(
+                        accessChecker = notifAccessMgr,
+                        preferencesRepository = notifPrefsRepo,
+                        historyRepository = notifHistoryRepo,
+                        installedAppResolver = installedAppResolver,
+                        onStopNotificationSpeechOnly = { notifProcessingCoord.stopNotificationReadingOnly() },
+                    )
+
                     val bgCoordinator = BackgroundAssistantCoordinator(
                         wakeSession = bgWakeSession,
                         commandCaptureSession = bgCommandCaptureSession,
@@ -217,7 +337,12 @@ class JarvisAppContainer(
                         onNotificationUpdate = { snapshot ->
                             containerRef.onBackgroundNotificationUpdate?.invoke(snapshot)
                         },
-                    )
+                        notificationProcessingCoordinator = notifProcessingCoord,
+                        notificationVoiceQueryHandler = notifVoiceQueryHandler,
+                    ).also { bgCoordinatorRef = it }
+                    bgRepository.onConversationTimeoutChanged = { option ->
+                        bgCoordinator.onConversationTimeoutChanged(option)
+                    }
 
                     containerRef = JarvisAppContainer(
                         foundationRepository = FoundationRepository(),
@@ -243,6 +368,15 @@ class JarvisAppContainer(
                         greetingAudioManager = greetingMgr,
                         voiceResponseEngine = ttsEngine,
                         audioOutputCoordinator = audioOutputCoord,
+                        notificationAccessChecker = notifAccessMgr,
+                        notificationPreferencesRepository = notifPrefsRepo,
+                        notificationContentCrypto = notifCrypto,
+                        notificationHistoryRepository = notifHistoryRepo,
+                        notificationProcessingCoordinator = notifProcessingCoord,
+                        notificationVoiceQueryHandler = notifVoiceQueryHandler,
+                        deviceLockStateProvider = lockStateProvider,
+                        installedAppResolver = installedAppResolver,
+                        notificationMigrationResult = notifMigrationResult,
                     )
                     instance = containerRef
                     containerRef

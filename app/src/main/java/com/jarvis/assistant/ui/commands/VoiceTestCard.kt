@@ -44,7 +44,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +57,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.jarvis.assistant.core.design.HudPanel
 import com.jarvis.assistant.core.design.HudSectionHeader
@@ -86,12 +82,10 @@ fun VoiceTestCard(
     onRefreshPermission: () -> Unit,
     onPermissionDenied: (shouldShowRationale: Boolean) -> Unit,
     onOpenAppSettings: () -> Unit,
-    onAppBackgrounded: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extended = JarvisThemeTokens.extended
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     var showPermissionRationale by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -107,24 +101,6 @@ fun VoiceTestCard(
                     AndroidMicrophonePermissionManager.PERMISSION,
                 )
             onPermissionDenied(shouldShowRationale)
-        }
-    }
-
-    // Immediately stop active recording whenever app leaves foreground or screen closes.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP,
-                -> onAppBackgrounded()
-                Lifecycle.Event.ON_RESUME -> onRefreshPermission()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            onAppBackgrounded()
         }
     }
 
@@ -242,6 +218,28 @@ fun VoiceTestCard(
                                 MicrophonePermissionStatus.GRANTED -> extended.statusComplete
                                 MicrophonePermissionStatus.DENIED -> extended.statusAmber
                                 MicrophonePermissionStatus.PERMANENTLY_DENIED -> extended.statusDanger
+                            },
+                        )
+                        KeyValueRow(
+                            label = "Decode Mode",
+                            value = snapshot.recognitionMode.displayLabel,
+                            valueColor = if (snapshot.recognitionMode == com.jarvis.assistant.speech.engine.RecognitionMode.COMMAND_GRAMMAR) {
+                                extended.statusComplete
+                            } else {
+                                extended.statusAmber
+                            },
+                        )
+                        KeyValueRow(
+                            label = "Grammar",
+                            value = buildString {
+                                append(snapshot.grammarStatus.displayLabel)
+                                if (snapshot.isCompactGrammar) append(" • COMPACT")
+                                append(" (${snapshot.grammarPhraseCount} phrases)")
+                            },
+                            valueColor = if (snapshot.grammarStatus == com.jarvis.assistant.speech.engine.GrammarBuildStatus.READY) {
+                                extended.statusComplete
+                            } else {
+                                extended.textMuted
                             },
                             showDivider = false,
                         )
@@ -552,6 +550,10 @@ fun VoiceTestCard(
                                     color = extended.textMuted,
                                 )
                             }
+                            VoiceDiagnosticsBlock(
+                                result = result,
+                                analysisDiagnostics = state.lastAnalysisDiagnostics,
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -735,6 +737,115 @@ private fun voiceStateColor(state: SpeechEngineState): Color {
         SpeechEngineState.NOT_INITIALIZED,
         SpeechEngineState.UNLOADED,
         -> extended.statusOffline
+    }
+}
+
+@Composable
+private fun VoiceDiagnosticsBlock(
+    result: com.jarvis.assistant.speech.model.SpeechRecognitionResult,
+    analysisDiagnostics: VoiceDiagnosticsUiState?,
+) {
+    val extended = JarvisThemeTokens.extended
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, extended.panelStroke),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("voice_diagnostics_panel"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "RECOGNITION DIAGNOSTICS",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            KeyValueRow(
+                label = "Mode",
+                value = result.recognitionMode.displayLabel,
+                valueColor = if (result.recognitionMode == com.jarvis.assistant.speech.engine.RecognitionMode.COMMAND_GRAMMAR) {
+                    extended.statusComplete
+                } else {
+                    extended.statusAmber
+                },
+            )
+            KeyValueRow(
+                label = "Grammar Status",
+                value = "${result.grammarStatus.displayLabel} • ${result.grammarPhraseCount} phrases",
+                valueColor = if (result.grammarStatus == com.jarvis.assistant.speech.engine.GrammarBuildStatus.READY) {
+                    extended.statusComplete
+                } else {
+                    extended.statusAmber
+                },
+            )
+            KeyValueRow(
+                label = "Primary Transcript",
+                value = result.transcript.ifBlank { "(empty)" },
+                valueColor = MaterialTheme.colorScheme.onSurface,
+            )
+            if (result.alternatives.isNotEmpty()) {
+                val altSummary = result.alternatives.mapIndexed { idx, alt ->
+                    val confLabel = alt.confidence?.let { " [${String.format(Locale.US, "%.2f", it)}]" }.orEmpty()
+                    "${idx + 1}. ${alt.text}$confLabel"
+                }.joinToString("\n")
+                Text(
+                    text = "N-best Alternatives:\n$altSummary",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("voice_diagnostics_alternatives"),
+                )
+            }
+            if (analysisDiagnostics != null) {
+                KeyValueRow(
+                    label = "Candidate Selected",
+                    value = analysisDiagnostics.selectedTranscript ?: "None",
+                    valueColor = MaterialTheme.colorScheme.primary,
+                )
+                analysisDiagnostics.selectionReason?.let { reason ->
+                    KeyValueRow(
+                        label = "Selection Reason",
+                        value = reason.displayLabel,
+                        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                KeyValueRow(
+                    label = "Interpreter Result",
+                    value = analysisDiagnostics.interpretationSummary,
+                    valueColor = MaterialTheme.colorScheme.onSurface,
+                )
+                analysisDiagnostics.acceptanceStatus?.let { status ->
+                    KeyValueRow(
+                        label = "Decision",
+                        value = status.displayLabel,
+                        valueColor = when (status) {
+                            com.jarvis.assistant.speech.integration.TranscriptAcceptanceStatus.ACCEPTED -> extended.statusComplete
+                            com.jarvis.assistant.speech.integration.TranscriptAcceptanceStatus.AMBIGUOUS -> extended.statusAmber
+                            com.jarvis.assistant.speech.integration.TranscriptAcceptanceStatus.REJECTED -> extended.statusDanger
+                        },
+                        showDivider = result.grammarError != null || result.parseError != null,
+                    )
+                }
+            }
+            result.grammarError?.let { err ->
+                Text(
+                    text = "Grammar note/error: $err",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extended.statusAmber,
+                    modifier = Modifier.testTag("voice_diagnostics_grammar_error"),
+                )
+            }
+            result.parseError?.let { err ->
+                Text(
+                    text = "Parse error: $err",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extended.statusDanger,
+                    modifier = Modifier.testTag("voice_diagnostics_parse_error"),
+                )
+            }
+        }
     }
 }
 

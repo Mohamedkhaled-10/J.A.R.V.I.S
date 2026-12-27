@@ -32,6 +32,10 @@ interface WakeSession {
     suspend fun ensureModelLoaded(): WakeModelInitResult
     fun startListening(onWakeDetected: (score: Float) -> Unit)
     suspend fun stopAndWaitReleased()
+    suspend fun stopAndVerifyReleased(): Boolean {
+        stopAndWaitReleased()
+        return !isListening
+    }
     fun release()
 }
 
@@ -68,7 +72,16 @@ class OpenWakeWordBackgroundWakeSession(
     private var listening = false
 
     override val isModelLoaded: Boolean get() = detector != null
-    override val isListening: Boolean get() = listening
+    override val isListening: Boolean
+        get() {
+            if (!listening) return false
+            val active = detector
+            return when {
+                active == null -> false
+                active is InstrumentedOpenWakeWordDetector -> !active.isAudioReleased
+                else -> true
+            }
+        }
 
     override fun isModelAssetPresent(): Boolean {
         val path = settingsRepository.loadConfiguration().modelAssetPath
@@ -113,7 +126,13 @@ class OpenWakeWordBackgroundWakeSession(
 
     override fun startListening(onWakeDetected: (score: Float) -> Unit) {
         val active = detector ?: throw IllegalStateException("Wake word model is not loaded.")
-        if (listening) return
+        if (listening) {
+            if (active is InstrumentedOpenWakeWordDetector && active.isAudioReleased) {
+                listening = false
+            } else {
+                return
+            }
+        }
         listening = true
         try {
             active.start(onWakeDetected)
@@ -123,13 +142,28 @@ class OpenWakeWordBackgroundWakeSession(
         }
     }
 
-    override suspend fun stopAndWaitReleased() = withContext(ioDispatcher) {
-        listening = false
-        val active = detector ?: return@withContext
-        try {
+    override suspend fun stopAndWaitReleased() {
+        stopAndVerifyReleased()
+    }
+
+    override suspend fun stopAndVerifyReleased(): Boolean = withContext(ioDispatcher) {
+        val active = detector ?: run {
+            listening = false
+            return@withContext true
+        }
+        return@withContext try {
             active.stop()
+            val released = if (active is InstrumentedOpenWakeWordDetector) {
+                active.isAudioReleased
+            } else {
+                true
+            }
+            if (released) {
+                listening = false
+            }
+            released
         } catch (_: Throwable) {
-            // Best-effort safe stop
+            false
         }
     }
 

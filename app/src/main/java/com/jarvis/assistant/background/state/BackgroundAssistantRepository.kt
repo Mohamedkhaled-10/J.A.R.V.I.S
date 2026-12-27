@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.background.session.BackgroundAssistantSettings
 import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
+import com.jarvis.assistant.background.session.ConversationTimeoutOption
+import com.jarvis.assistant.background.session.HandoffDiagnosticEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +42,7 @@ class AndroidNotificationPermissionChecker(
 }
 
 /**
- * Local SharedPreferences repository for Phase 07 settings and shared runtime state.
+ * Local SharedPreferences repository for background settings and shared runtime state.
  * Note: screen-off listening defaults to FALSE until explicitly approved by the user.
  */
 interface BackgroundSettingsStore {
@@ -61,10 +63,14 @@ class SharedPrefsBackgroundSettingsStore(context: Context) : BackgroundSettingsS
             KEY_CRITICAL_BATTERY_PCT,
             BackgroundAssistantSettings.DEFAULT_CRITICAL_BATTERY_PERCENT,
         ).coerceIn(5, 30)
+        val timeout = ConversationTimeoutOption.fromStoredName(
+            prefs.getString(KEY_CONVERSATION_TIMEOUT, ConversationTimeoutOption.SECONDS_60.name),
+        )
         return BackgroundAssistantSettings(
             continueListeningWithScreenOff = screenOff,
             stopOnCriticalBattery = stopOnCritical,
             criticalBatteryPercent = pct,
+            conversationTimeoutOption = timeout,
         )
     }
 
@@ -76,6 +82,7 @@ class SharedPrefsBackgroundSettingsStore(context: Context) : BackgroundSettingsS
             .putBoolean(KEY_SCREEN_OFF_LISTENING, clamped.continueListeningWithScreenOff)
             .putBoolean(KEY_STOP_ON_CRITICAL_BATTERY, clamped.stopOnCriticalBattery)
             .putInt(KEY_CRITICAL_BATTERY_PCT, clamped.criticalBatteryPercent)
+            .putString(KEY_CONVERSATION_TIMEOUT, clamped.conversationTimeoutOption.name)
             .apply()
         return clamped
     }
@@ -85,6 +92,7 @@ class SharedPrefsBackgroundSettingsStore(context: Context) : BackgroundSettingsS
         private const val KEY_SCREEN_OFF_LISTENING = "continue_listening_screen_off"
         private const val KEY_STOP_ON_CRITICAL_BATTERY = "stop_on_critical_battery"
         private const val KEY_CRITICAL_BATTERY_PCT = "critical_battery_percent"
+        private const val KEY_CONVERSATION_TIMEOUT = "conversation_timeout_option"
     }
 }
 
@@ -94,8 +102,15 @@ class BackgroundAssistantRepository(
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<BackgroundAssistantSettings> = _settings.asStateFlow()
 
-    private val _snapshot = MutableStateFlow(BackgroundAssistantSnapshot())
+    private val _snapshot = MutableStateFlow(
+        BackgroundAssistantSnapshot(
+            conversationTimeoutOption = _settings.value.conversationTimeoutOption,
+        ),
+    )
     val snapshot: StateFlow<BackgroundAssistantSnapshot> = _snapshot.asStateFlow()
+
+    private val _diagnosticEvents = MutableStateFlow<List<HandoffDiagnosticEvent>>(emptyList())
+    val diagnosticEvents: StateFlow<List<HandoffDiagnosticEvent>> = _diagnosticEvents.asStateFlow()
 
     fun updateSnapshot(transform: (BackgroundAssistantSnapshot) -> BackgroundAssistantSnapshot) {
         _snapshot.update(transform)
@@ -103,6 +118,22 @@ class BackgroundAssistantRepository(
 
     fun setSnapshot(value: BackgroundAssistantSnapshot) {
         _snapshot.value = value
+    }
+
+    fun recordDiagnosticEvent(event: HandoffDiagnosticEvent) {
+        _diagnosticEvents.update { current ->
+            if (current.size >= MAX_DIAGNOSTIC_EVENTS) {
+                current.drop(current.size - MAX_DIAGNOSTIC_EVENTS + 1) + event
+            } else {
+                current + event
+            }
+        }
+    }
+
+    fun currentDiagnosticEvents(): List<HandoffDiagnosticEvent> = _diagnosticEvents.value
+
+    fun clearDiagnosticEvents() {
+        _diagnosticEvents.value = emptyList()
     }
 
     fun setContinueListeningWithScreenOff(enabled: Boolean): BackgroundAssistantSettings {
@@ -121,6 +152,23 @@ class BackgroundAssistantRepository(
         return updated
     }
 
+    @Volatile
+    var onConversationTimeoutChanged: ((ConversationTimeoutOption) -> Unit)? = null
+
+    fun setConversationTimeout(option: ConversationTimeoutOption): BackgroundAssistantSettings {
+        val updated = settingsStore.save(
+            _settings.value.copy(conversationTimeoutOption = option),
+        )
+        _settings.value = updated
+        _snapshot.update { it.copy(conversationTimeoutOption = option) }
+        onConversationTimeoutChanged?.invoke(option)
+        return updated
+    }
+
     fun currentSnapshot(): BackgroundAssistantSnapshot = _snapshot.value
     fun currentSettings(): BackgroundAssistantSettings = _settings.value
+
+    companion object {
+        const val MAX_DIAGNOSTIC_EVENTS = 64
+    }
 }

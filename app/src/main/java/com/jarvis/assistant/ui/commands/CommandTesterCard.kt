@@ -301,6 +301,7 @@ private fun ExecutionResultPanel(
             result.status == com.jarvis.assistant.device.control.ControlResultStatus.SERVICE_NOT_CONNECTED ||
             result.status == com.jarvis.assistant.device.control.ControlResultStatus.AMBIGUOUS_APP ||
             result.status == com.jarvis.assistant.device.control.ControlResultStatus.NEEDS_FOREGROUND_INTERACTION ||
+            result.status == com.jarvis.assistant.device.control.ControlResultStatus.LAUNCH_BLOCKED_OR_UNAVAILABLE ||
             result.status == com.jarvis.assistant.device.control.ControlResultStatus.CONFIRMATION_REQUIRED -> extended.statusAmber
         else -> extended.statusDanger
     }

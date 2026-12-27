@@ -65,6 +65,17 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/jarvis_accessibility_service" />
         </service>
+
+        <!-- Phase 10/10.1 privacy-aware NotificationListenerService (official protected declaration: system binds via BIND_NOTIFICATION_LISTENER_SERVICE). -->
+        <service
+            android:name="com.jarvis.assistant.notifications.service.JarvisNotificationListenerService"
+            android:exported="false"
+            android:label="@string/notification_listener_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

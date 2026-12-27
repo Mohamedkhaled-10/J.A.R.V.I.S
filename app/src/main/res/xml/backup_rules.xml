@@ -1,13 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Legacy Auto Backup rules (Android 11 / API 30 and lower).
+   Selectively excludes ONLY Phase 10/10.1 notification history and notification-specific preferences.
+   Unrelated J.A.R.V.I.S data (jarvis_local.db commands/aliases/execution_logs, voice/wake/background prefs)
+   remains eligible for backup.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Dedicated notification history database and SQLite journal/WAL sidecars -->
+    <exclude domain="database" path="jarvis_notifications.db" />
+    <exclude domain="database" path="jarvis_notifications.db-wal" />
+    <exclude domain="database" path="jarvis_notifications.db-shm" />
+    <exclude domain="database" path="jarvis_notifications.db-journal" />
+
+    <!-- Dedicated notification preferences (also stores migration marker) -->
+    <exclude domain="sharedpref" path="jarvis_notification_intelligence_prefs.xml" />
 </full-backup-content>

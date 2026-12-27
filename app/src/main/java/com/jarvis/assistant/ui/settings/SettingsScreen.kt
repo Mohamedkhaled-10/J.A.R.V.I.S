@@ -56,9 +56,13 @@ import com.jarvis.assistant.core.design.VoidBlack
 import com.jarvis.assistant.background.service.JarvisServiceController
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.device.apps.InstalledAppResolver
 import com.jarvis.assistant.domain.model.FutureFeaturePreview
 import com.jarvis.assistant.domain.model.PermissionOverviewItem
 import com.jarvis.assistant.domain.model.ThemeSwatchItem
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.speech.response.AndroidTextToSpeechEngine
 import com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator
@@ -73,6 +77,11 @@ fun SettingsScreen(
     microphonePermissionManager: MicrophonePermissionManager? = null,
     audioOutputCoordinator: JarvisAudioOutputCoordinator? = null,
     modifier: Modifier = Modifier,
+    notificationAccessChecker: NotificationAccessChecker? = null,
+    notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    notificationHistoryRepository: NotificationHistoryRepository? = null,
+    installedAppResolver: InstalledAppResolver? = null,
+    onOpenNotificationHistory: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(
             deviceActionExecutor = deviceActionExecutor,
@@ -82,6 +91,10 @@ fun SettingsScreen(
             notificationPermissionChecker = notificationPermissionChecker,
             microphonePermissionManager = microphonePermissionManager,
             audioOutputCoordinator = audioOutputCoordinator,
+            notificationAccessChecker = notificationAccessChecker,
+            notificationPreferencesRepository = notificationPreferencesRepository,
+            notificationHistoryRepository = notificationHistoryRepository,
+            installedAppResolver = installedAppResolver,
         ),
     ),
 ) {
@@ -393,6 +406,40 @@ fun SettingsScreen(
                         val opened = AndroidTextToSpeechEngine.openInstallTtsDataScreen(context)
                         viewModel.reportTtsInstallLaunchResult(opened)
                     },
+                    backgroundSnapshot = uiState.backgroundSnapshot,
+                    conversationTimeoutOption = uiState.backgroundSettings.conversationTimeoutOption,
+                    backgroundAvailable = uiState.backgroundAvailable,
+                    onSelectConversationTimeout = viewModel::setConversationTimeout,
+                    onStandByClicked = viewModel::standByBackgroundAssistant,
+                )
+            }
+
+            // Phase 10 Notification Intelligence & Privacy-Aware Voice Announcements (placed at index 5)
+            item {
+                NotificationIntelligenceSettingsPanel(
+                    accessSnapshot = uiState.notificationAccessSnapshot,
+                    globalSettings = uiState.notificationGlobalSettings,
+                    appItems = uiState.notificationAppItems,
+                    appSearchQuery = uiState.notificationAppSearchQuery,
+                    historyCount = uiState.notificationHistoryCount,
+                    available = uiState.notificationIntelligenceAvailable,
+                    launchError = uiState.notificationSettingsLaunchError,
+                    onRequestNotificationAccess = viewModel::openNotificationAccessDisclosure,
+                    onRefreshAccessStatus = viewModel::refreshNotificationAccessStatus,
+                    onToggleMaster = viewModel::setNotificationMasterEnabled,
+                    onToggleAutoAnnounce = viewModel::setNotificationAutoAnnounceEnabled,
+                    onToggleGroupRapid = viewModel::setNotificationGroupRapidEnabled,
+                    onToggleHistoryEnabled = viewModel::setNotificationHistoryEnabled,
+                    onSelectRetention = viewModel::selectNotificationRetention,
+                    onSelectLockScreenPolicy = viewModel::selectNotificationLockScreenPolicy,
+                    onToggleQuietHours = viewModel::setQuietHoursEnabled,
+                    onAdjustQuietStartHour = viewModel::adjustQuietHoursStartHour,
+                    onAdjustQuietEndHour = viewModel::adjustQuietHoursEndHour,
+                    onSearchAppsChange = viewModel::updateNotificationAppSearchQuery,
+                    onUpdateAppRule = viewModel::updateAppNotificationRule,
+                    onRequestDisableSaveContentWithStoredData = viewModel::requestDisableSaveContentWithStoredData,
+                    onOpenHistory = onOpenNotificationHistory,
+                    onRequestClearAllHistory = viewModel::openClearNotificationHistoryDialog,
                 )
             }
 
@@ -596,6 +643,48 @@ fun SettingsScreen(
                 viewModel.reportSettingsLaunchResult(opened)
             },
             onDismiss = viewModel::dismissConsentDialog,
+        )
+    }
+
+    if (uiState.showNotificationAccessDisclosureDialog) {
+        NotificationAccessDisclosureDialog(
+            onAcceptAndOpenSettings = viewModel::proceedToNotificationAccessSettings,
+            onDismiss = viewModel::dismissNotificationAccessDisclosure,
+        )
+    }
+
+    uiState.pendingPurgeAppItem?.let { appItem ->
+        PurgeStoredContentConfirmDialog(
+            appItem = appItem,
+            onConfirmPurge = viewModel::confirmDisableSaveContentAndPurge,
+            onDismiss = viewModel::dismissPurgeAppDialog,
+        )
+    }
+
+    if (uiState.showClearNotificationHistoryDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = viewModel::dismissClearNotificationHistoryDialog,
+            title = { Text(stringResource(R.string.notif_clear_all_title)) },
+            text = { Text(stringResource(R.string.notif_clear_all_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = viewModel::confirmClearNotificationHistory,
+                    modifier = Modifier.testTag("settings_notif_clear_all_confirm_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.notif_clear_all_confirm),
+                        color = extended.statusDanger,
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = viewModel::dismissClearNotificationHistoryDialog,
+                    modifier = Modifier.testTag("settings_notif_clear_all_cancel_button"),
+                ) {
+                    Text(stringResource(R.string.commands_cancel))
+                }
+            },
         )
     }
 }

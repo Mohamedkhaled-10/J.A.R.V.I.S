@@ -33,13 +33,25 @@ class CommandsViewModel(
     private val saveCommandUseCase: SaveCommandUseCase = SaveCommandUseCase(repository),
 ) : ViewModel() {
 
-    private val speechCommandBridge = com.jarvis.assistant.speech.integration.SpeechCommandBridge(interpreter)
+    private val speechCommandBridge = com.jarvis.assistant.speech.integration.SpeechCommandBridge(
+        commandInterpreter = interpreter,
+        appResolver = deviceActionExecutor?.let { exec ->
+            { pkg, name -> exec.resolveApp(pkg, name) }
+        },
+    )
     private val confirmationHandler = com.jarvis.assistant.device.control.ActionConfirmationHandler()
     private val searchQuery = MutableStateFlow("")
     private val selectedCategory = MutableStateFlow<CommandCategory?>(null)
     private val cachedAllCommands = MutableStateFlow<List<CommandItem>>(emptyList())
     private val _uiState = MutableStateFlow(CommandsUiState())
     val uiState: StateFlow<CommandsUiState> = _uiState.asStateFlow()
+
+    // Dedicated telemetry flows so frequent audio/diagnostic updates never recompose CommandsScreen root.
+    private val _voiceTestState = MutableStateFlow(VoiceTestUiState())
+    val voiceTestState: StateFlow<VoiceTestUiState> = _voiceTestState.asStateFlow()
+
+    private val _wakeWordTestState = MutableStateFlow(WakeWordTestUiState())
+    val wakeWordTestState: StateFlow<WakeWordTestUiState> = _wakeWordTestState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -68,10 +80,8 @@ class CommandsViewModel(
         speechRecognitionEngine?.let { engine ->
             viewModelScope.launch {
                 engine.snapshot.collect { snap ->
-                    _uiState.update { current ->
-                        current.copy(
-                            voiceTestState = current.voiceTestState.copy(snapshot = snap),
-                        )
+                    _voiceTestState.update { current ->
+                        current.copy(snapshot = snap)
                     }
                 }
             }
@@ -81,19 +91,15 @@ class CommandsViewModel(
         wakeWordDetectionEngine?.let { engine ->
             viewModelScope.launch {
                 engine.snapshot.collect { snap ->
-                    _uiState.update { current ->
-                        current.copy(
-                            wakeWordTestState = current.wakeWordTestState.copy(snapshot = snap),
-                        )
+                    _wakeWordTestState.update { current ->
+                        current.copy(snapshot = snap)
                     }
                 }
             }
             viewModelScope.launch {
                 engine.diagnosticSnapshot.collect { diag ->
-                    _uiState.update { current ->
-                        current.copy(
-                            wakeWordTestState = current.wakeWordTestState.copy(diagnostics = diag),
-                        )
+                    _wakeWordTestState.update { current ->
+                        current.copy(diagnostics = diag)
                     }
                 }
             }
@@ -306,6 +312,10 @@ class CommandsViewModel(
 
             when (val result = saveCommandUseCase(draft)) {
                 is CommandOperationResult.Success -> {
+                    speechRecognitionEngine?.invalidateCommandGrammar()
+                    viewModelScope.launch {
+                        speechRecognitionEngine?.refreshGrammar(forceAppRefresh = false)
+                    }
                     _uiState.update {
                         it.copy(
                             editorState = null,
@@ -343,6 +353,10 @@ class CommandsViewModel(
         viewModelScope.launch {
             when (val result = repository.setCommandEnabled(command.id, enabled)) {
                 is CommandOperationResult.Success -> {
+                    speechRecognitionEngine?.invalidateCommandGrammar()
+                    viewModelScope.launch {
+                        speechRecognitionEngine?.refreshGrammar(forceAppRefresh = false)
+                    }
                     _uiState.update {
                         it.copy(
                             feedbackMessage = result.message,
@@ -387,6 +401,10 @@ class CommandsViewModel(
         viewModelScope.launch {
             when (val result = repository.deleteCommand(candidate.id)) {
                 is CommandOperationResult.Success -> {
+                    speechRecognitionEngine?.invalidateCommandGrammar()
+                    viewModelScope.launch {
+                        speechRecognitionEngine?.refreshGrammar(forceAppRefresh = false)
+                    }
                     _uiState.update {
                         it.copy(
                             feedbackMessage = result.message,
@@ -465,9 +483,7 @@ class CommandsViewModel(
     }
 
     fun toggleVoiceTestExpanded() {
-        _uiState.update {
-            it.copy(voiceTestState = it.voiceTestState.copy(isExpanded = !it.voiceTestState.isExpanded))
-        }
+        _voiceTestState.update { it.copy(isExpanded = !it.isExpanded) }
     }
 
     fun loadVoiceModel() {
@@ -493,10 +509,12 @@ class CommandsViewModel(
 
     fun clearVoiceTranscript() {
         speechRecognitionEngine?.clearTranscript()
+        _voiceTestState.update { it.copy(lastAnalysisDiagnostics = null) }
     }
 
     fun refreshVoicePermission() {
         speechRecognitionEngine?.refreshPermissionStatus()
+        viewModelScope.launch { speechRecognitionEngine?.refreshGrammarIfNeeded() }
     }
 
     fun recordVoicePermissionDenial(shouldShowRationale: Boolean) {
@@ -511,10 +529,29 @@ class CommandsViewModel(
         speechRecognitionEngine?.onAppBackgrounded()
     }
 
-    fun toggleWakeWordTestExpanded() {
-        _uiState.update {
-            it.copy(wakeWordTestState = it.wakeWordTestState.copy(isExpanded = !it.wakeWordTestState.isExpanded))
+    /**
+     * Screen-level resume handler invoked strictly by genuine Activity ON_RESUME events
+     * (never by LazyColumn item composition/scroll).
+     */
+    fun onCommandsHostResumed() {
+        speechRecognitionEngine?.refreshPermissionStatus()
+        wakeWordDetectionEngine?.refreshStatus()
+        viewModelScope.launch {
+            speechRecognitionEngine?.refreshGrammarIfNeeded()
         }
+    }
+
+    /**
+     * Screen-level background/disposal handler stopping ONLY foreground-owned test sessions.
+     * Leaves the Background Assistant Foreground Service completely unaffected.
+     */
+    fun onCommandsHostBackgrounded() {
+        speechRecognitionEngine?.onAppBackgrounded()
+        wakeWordDetectionEngine?.onAppBackgrounded()
+    }
+
+    fun toggleWakeWordTestExpanded() {
+        _wakeWordTestState.update { it.copy(isExpanded = !it.isExpanded) }
     }
 
     fun loadWakeWordModel() {
@@ -557,13 +594,7 @@ class CommandsViewModel(
     }
 
     fun toggleWakeWordDiagnosticsExpanded() {
-        _uiState.update {
-            it.copy(
-                wakeWordTestState = it.wakeWordTestState.copy(
-                    isDiagnosticsExpanded = !it.wakeWordTestState.isDiagnosticsExpanded,
-                ),
-            )
-        }
+        _wakeWordTestState.update { it.copy(isDiagnosticsExpanded = !it.isDiagnosticsExpanded) }
     }
 
     fun selectWakeWordAudioSource(option: com.jarvis.assistant.wakeword.diagnostic.WakeWordAudioSourceOption) {
@@ -587,24 +618,75 @@ class CommandsViewModel(
      */
     fun continueFromWakeWordToVoiceTest() {
         wakeWordDetectionEngine?.stopListening()
+        _voiceTestState.update { it.copy(isExpanded = true) }
+    }
+
+    /**
+     * Routes the exact Vosk final transcript and bounded N-best alternatives through
+     * [SpeechCommandBridge] -> Phase 03 [CommandInterpreter] on IO so dynamic app validation
+     * never blocks the main thread. Never executes any command automatically.
+     */
+    fun analyzeVoiceTranscript() {
+        val finalResult = _voiceTestState.value.snapshot.finalResult ?: return
+        if (finalResult.isEmpty && finalResult.alternatives.isEmpty()) return
+
+        val snapshot = cachedAllCommands.value
+        val useCached = snapshot.isNotEmpty() || !_uiState.value.isLoading
+        viewModelScope.launch {
+            val resolution = if (useCached) {
+                speechCommandBridge.resolveWithAlternativesAsync(
+                    result = finalResult,
+                    commands = snapshot,
+                )
+            } else {
+                speechCommandBridge.resolveWithAlternativesFromDatabase(finalResult)
+            }
+            applyVoiceTranscriptResolution(resolution)
+        }
+    }
+
+    private fun applyVoiceTranscriptResolution(
+        resolution: com.jarvis.assistant.speech.integration.TranscriptResolution,
+    ) {
+        val summary = formatInterpretationSummary(resolution.interpretation)
+        val diagnostics = VoiceDiagnosticsUiState(
+            primaryTranscript = resolution.primaryTranscript,
+            alternatives = resolution.alternatives,
+            selectedTranscript = resolution.selectedTranscript,
+            selectionReason = resolution.selectionReason,
+            interpretationSummary = summary,
+            acceptanceStatus = resolution.acceptanceStatus,
+        )
+        _voiceTestState.update { it.copy(lastAnalysisDiagnostics = diagnostics) }
         _uiState.update {
             it.copy(
-                voiceTestState = it.voiceTestState.copy(isExpanded = true),
+                testerState = it.testerState.copy(
+                    isExpanded = true,
+                    inputText = resolution.selectedTranscript ?: resolution.primaryTranscript,
+                    result = resolution.interpretation,
+                    executionResult = null,
+                    pendingConfirmation = null,
+                    activeExecutionSource = com.jarvis.assistant.device.control.ExecutionSource.VOICE_FOREGROUND_TEST,
+                ),
             )
         }
     }
 
-    /**
-     * Routes the exact Vosk final transcript through [SpeechCommandBridge] -> Phase 03 [CommandInterpreter].
-     * Never executes any command automatically.
-     */
-    fun analyzeVoiceTranscript() {
-        val transcript = _uiState.value.voiceTestState.snapshot.finalResult?.transcript.orEmpty()
-        if (transcript.isBlank()) return
-        analyzeTesterInput(
-            explicitInput = transcript,
-            source = com.jarvis.assistant.device.control.ExecutionSource.VOICE_FOREGROUND_TEST,
-        )
+    private fun formatInterpretationSummary(
+        interpretation: com.jarvis.assistant.domain.model.InterpretationResult,
+    ): String = when (interpretation) {
+        is com.jarvis.assistant.domain.model.InterpretationResult.ConfirmedMatch ->
+            "ConfirmedMatch: ${interpretation.match.displayName} (${interpretation.match.intentId})"
+        is com.jarvis.assistant.domain.model.InterpretationResult.DynamicIntent ->
+            "DynamicIntent: ${interpretation.actionType.name} -> ${interpretation.requestedAppName}"
+        is com.jarvis.assistant.domain.model.InterpretationResult.Suggestion ->
+            "Suggestion (not auto-executed): ${interpretation.candidate.displayName}"
+        is com.jarvis.assistant.domain.model.InterpretationResult.Ambiguous ->
+            "Ambiguous (${interpretation.candidates.size} candidates)"
+        is com.jarvis.assistant.domain.model.InterpretationResult.NoMatch ->
+            "NoMatch: ${interpretation.explanation}"
+        is com.jarvis.assistant.domain.model.InterpretationResult.InvalidInput ->
+            "InvalidInput: ${interpretation.reason}"
     }
 
     /**
@@ -726,6 +808,11 @@ class CommandsViewModel(
 
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null, errorMessage = null) }
+    }
+
+    override fun onCleared() {
+        onCommandsHostBackgrounded()
+        super.onCleared()
     }
 
     companion object {

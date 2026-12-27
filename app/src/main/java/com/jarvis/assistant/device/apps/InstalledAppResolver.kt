@@ -10,6 +10,9 @@ sealed interface AppResolutionResult {
     data class Resolved(val app: InstalledAppModel) : AppResolutionResult
     data class Ambiguous(val query: String, val candidates: List<InstalledAppModel>) : AppResolutionResult
     data class NotInstalled(val query: String) : AppResolutionResult
+    data class Disabled(val app: InstalledAppModel) : AppResolutionResult
+    data class NoLaunchableActivity(val packageName: String, val label: String) : AppResolutionResult
+    data class InvalidAppName(val query: String, val reason: String) : AppResolutionResult
     data class InvalidPackage(val packageName: String) : AppResolutionResult
 }
 
@@ -77,69 +80,51 @@ class AndroidInstalledAppResolver(
             if (!PACKAGE_NAME_REGEX.matches(pkgTrimmed)) {
                 return AppResolutionResult.InvalidPackage(pkgTrimmed)
             }
-            val apps = listLaunchableApps()
-            val byPackage = apps.firstOrNull { it.packageName == pkgTrimmed }
-            if (byPackage != null) {
-                return AppResolutionResult.Resolved(byPackage)
-            }
-            // Fallback direct launchable check if target package isn't listed yet.
-            val directIntent = context.packageManager.getLaunchIntentForPackage(pkgTrimmed)
-            if (directIntent != null) {
-                val appLabel = try {
-                    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        context.packageManager.getApplicationInfo(pkgTrimmed, PackageManager.ApplicationInfoFlags.of(0L))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        context.packageManager.getApplicationInfo(pkgTrimmed, 0)
-                    }
-                    context.packageManager.getApplicationLabel(info).toString().ifBlank { pkgTrimmed }
-                } catch (_: Exception) {
-                    pkgTrimmed
-                }
-                return AppResolutionResult.Resolved(
-                    InstalledAppModel(
-                        packageName = pkgTrimmed,
-                        label = appLabel,
-                        normalizedLabel = normalizeLabel(appLabel),
-                    ),
-                )
-            }
-            return AppResolutionResult.NotInstalled(pkgTrimmed)
+            return resolveByPackage(pkgTrimmed)
         }
 
         val nameTrimmed = targetAppName?.trim().orEmpty()
         if (nameTrimmed.isEmpty()) {
-            return AppResolutionResult.NotInstalled("")
+            return AppResolutionResult.InvalidAppName("", "Application name is empty.")
+        }
+        if (nameTrimmed.any { it.isISOControl() }) {
+            return AppResolutionResult.InvalidAppName(nameTrimmed, "Application name contains invalid characters.")
+        }
+        val normalizedQuery = normalizeLabel(nameTrimmed)
+        if (normalizedQuery.isEmpty() || normalizedQuery.length > MAX_APP_NAME_LENGTH) {
+            return AppResolutionResult.InvalidAppName(
+                nameTrimmed,
+                "Application name \"$nameTrimmed\" is not valid.",
+            )
         }
 
         val apps = listLaunchableApps()
 
-        // 2. Exact label match (case-insensitive)
+        // 1. Exact label match (case-insensitive)
         val exactMatches = apps.filter { it.label.equals(nameTrimmed, ignoreCase = true) }
         if (exactMatches.size == 1) {
-            return AppResolutionResult.Resolved(exactMatches.first())
+            return verifyAppLaunchable(exactMatches.first())
         }
         if (exactMatches.size > 1) {
             return AppResolutionResult.Ambiguous(nameTrimmed, exactMatches)
         }
 
-        // 3. Normalized label match
-        val normalizedQuery = normalizeLabel(nameTrimmed)
+        // 2. Normalized label match
         val normalizedMatches = apps.filter { it.normalizedLabel == normalizedQuery }
         if (normalizedMatches.size == 1) {
-            return AppResolutionResult.Resolved(normalizedMatches.first())
+            return verifyAppLaunchable(normalizedMatches.first())
         }
         if (normalizedMatches.size > 1) {
             return AppResolutionResult.Ambiguous(nameTrimmed, normalizedMatches)
         }
 
-        // Conservative prefix/token match only to surface AMBIGUOUS_APP or exact unique candidate safely
+        // 3. Conservative prefix/token match only to surface AMBIGUOUS_APP or unique candidate safely
         val similarMatches = apps.filter { app ->
             app.normalizedLabel.split(' ').contains(normalizedQuery) ||
                 (normalizedQuery.length >= 4 && app.normalizedLabel.startsWith(normalizedQuery))
         }
         if (similarMatches.size == 1) {
-            return AppResolutionResult.Resolved(similarMatches.first())
+            return verifyAppLaunchable(similarMatches.first())
         }
         if (similarMatches.size > 1) {
             return AppResolutionResult.Ambiguous(nameTrimmed, similarMatches)
@@ -148,7 +133,108 @@ class AndroidInstalledAppResolver(
         return AppResolutionResult.NotInstalled(nameTrimmed)
     }
 
+    private fun resolveByPackage(pkgTrimmed: String): AppResolutionResult {
+        val pm = context.packageManager
+        val appInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkgTrimmed, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkgTrimmed, 0)
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+
+        val apps = listLaunchableApps()
+        val byPackage = apps.firstOrNull { it.packageName == pkgTrimmed }
+
+        if (appInfo != null) {
+            val label = try {
+                pm.getApplicationLabel(appInfo).toString().trim().ifBlank { byPackage?.label ?: pkgTrimmed }
+            } catch (_: Exception) {
+                byPackage?.label ?: pkgTrimmed
+            }
+            val model = InstalledAppModel(
+                packageName = pkgTrimmed,
+                label = label,
+                normalizedLabel = normalizeLabel(label),
+            )
+            if (isPackageDisabled(pm, pkgTrimmed, appInfo.enabled)) {
+                return AppResolutionResult.Disabled(model)
+            }
+            if (byPackage != null) {
+                return AppResolutionResult.Resolved(model)
+            }
+            val directIntent = try {
+                pm.getLaunchIntentForPackage(pkgTrimmed)
+            } catch (_: Exception) {
+                null
+            }
+            return if (directIntent != null) {
+                AppResolutionResult.Resolved(model)
+            } else {
+                AppResolutionResult.NoLaunchableActivity(pkgTrimmed, label)
+            }
+        }
+
+        if (byPackage != null) {
+            return AppResolutionResult.Resolved(byPackage)
+        }
+        val directIntent = try {
+            pm.getLaunchIntentForPackage(pkgTrimmed)
+        } catch (_: Exception) {
+            null
+        }
+        if (directIntent != null) {
+            return AppResolutionResult.Resolved(
+                InstalledAppModel(
+                    packageName = pkgTrimmed,
+                    label = pkgTrimmed,
+                    normalizedLabel = normalizeLabel(pkgTrimmed),
+                ),
+            )
+        }
+        return AppResolutionResult.NotInstalled(pkgTrimmed)
+    }
+
+    private fun verifyAppLaunchable(app: InstalledAppModel): AppResolutionResult {
+        val pm = context.packageManager
+        val appInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(app.packageName, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(app.packageName, 0)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (appInfo != null && isPackageDisabled(pm, app.packageName, appInfo.enabled)) {
+            return AppResolutionResult.Disabled(app)
+        }
+        return AppResolutionResult.Resolved(app)
+    }
+
+    private fun isPackageDisabled(pm: PackageManager, pkg: String, infoEnabled: Boolean): Boolean {
+        if (!infoEnabled) return true
+        return try {
+            when (pm.getApplicationEnabledSetting(pkg)) {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED,
+                -> true
+                else -> false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        private const val MAX_APP_NAME_LENGTH = 64
         private val PACKAGE_NAME_REGEX =
             Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
         private val NON_ALNUM = Regex("[^a-z0-9\\s]+")

@@ -18,6 +18,11 @@ import com.jarvis.assistant.core.common.AppConstants
  */
 class JarvisNotificationFactory(
     private val context: Context,
+    private val launchIntentProvider: (String) -> Intent? = { pkg ->
+        context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }
+    },
 ) {
     fun buildNotification(snapshot: BackgroundAssistantSnapshot): Notification {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -40,13 +45,18 @@ class JarvisNotificationFactory(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val pendingLaunch = snapshot.pendingAppLaunch
+        val hasPendingLaunch = pendingLaunch != null &&
+            snapshot.serviceState != AssistantServiceState.AWAITING_CONFIRMATION
+        val isAlerting = snapshot.serviceState == AssistantServiceState.AWAITING_CONFIRMATION || hasPendingLaunch
+
         val builder = NotificationCompat.Builder(context, AppConstants.BACKGROUND_SERVICE_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(NOTIFICATION_TITLE)
             .setContentText(snapshot.notificationText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(snapshot.notificationText))
             .setOngoing(snapshot.serviceState.isActive)
-            .setOnlyAlertOnce(snapshot.serviceState != AssistantServiceState.AWAITING_CONFIRMATION)
+            .setOnlyAlertOnce(!isAlerting)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -85,6 +95,24 @@ class JarvisNotificationFactory(
                     PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
+        } else if (hasPendingLaunch) {
+            val launchIntent = launchIntentProvider(pendingLaunch.packageName)
+            if (launchIntent != null) {
+                val reqCode = REQ_OPEN_REQUESTED_APP + (pendingLaunch.packageName.hashCode() and 0xFFF)
+                val targetPendingIntent = PendingIntent.getActivity(
+                    context,
+                    reqCode,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(
+                    0,
+                    "OPEN ${pendingLaunch.label.uppercase(java.util.Locale.ROOT)}",
+                    targetPendingIntent,
+                )
+            } else {
+                builder.addAction(0, ACTION_LABEL_OPEN, openAppPendingIntent)
+            }
         } else {
             builder.addAction(0, ACTION_LABEL_OPEN, openAppPendingIntent)
         }
@@ -103,5 +131,6 @@ class JarvisNotificationFactory(
 
         private const val REQ_OPEN_APP = 7101
         private const val REQ_STOP_ASSISTANT = 7102
+        private const val REQ_OPEN_REQUESTED_APP = 7200
     }
 }

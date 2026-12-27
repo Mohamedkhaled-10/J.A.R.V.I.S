@@ -89,10 +89,14 @@ class JarvisAudioOutputCoordinator(
     private val audioFocusController: AudioFocusController,
 ) {
     private val outputMutex = Mutex()
+    private val playbackStateLock = Any()
     private val responseQueue = VoiceResponseQueue()
 
     @Volatile
     private var currentPriority: PlaybackPriority? = null
+
+    private var tokenCounter: Long = 0L
+    private var activePlaybackToken: Long = 0L
 
     private val _snapshot = MutableStateFlow(
         VoiceResponseSnapshot(
@@ -107,7 +111,7 @@ class JarvisAudioOutputCoordinator(
     fun isAnyOutputActive(): Boolean =
         greetingAudioManager.isPlaying() ||
             ttsEngine.snapshot.value.state.isPlaying ||
-            currentPriority != null
+            synchronized(playbackStateLock) { currentPriority != null }
 
     suspend fun initializeTts(): Boolean {
         val ok = ttsEngine.initialize()
@@ -128,28 +132,39 @@ class JarvisAudioOutputCoordinator(
     suspend fun playOriginalGreeting(
         priority: PlaybackPriority = PlaybackPriority.GREETING,
     ): GreetingPlaybackResult {
-        if (currentPriority != null && priority.level < currentPriority!!.level) {
+        val existing = synchronized(playbackStateLock) { currentPriority }
+        if (existing != null && priority.level < existing.level) {
             return GreetingPlaybackResult.Failed(
                 GreetingAssetStatus.WELCOME_PLAYBACK_ERROR,
                 "Skipped because higher-priority playback is active.",
             )
         }
-        if (currentPriority != null) {
+        if (existing != null) {
             stopAllOutput()
         }
 
         return outputMutex.withLock {
-            currentPriority = priority
+            val myToken = synchronized(playbackStateLock) {
+                tokenCounter += 1L
+                activePlaybackToken = tokenCounter
+                currentPriority = priority
+                tokenCounter
+            }
             val cfg = ttsEngine.configuration.value
             val focusGranted = audioFocusController.requestAssistantFocus(cfg.duckOtherMedia)
             if (!focusGranted) {
                 // Respect OS focus denial (e.g. phone call / DND) gently without crashing.
                 val msg = "Audio focus denied by system (call or media priority)."
-                currentPriority = null
+                synchronized(playbackStateLock) {
+                    if (activePlaybackToken == myToken) {
+                        currentPriority = null
+                        activePlaybackToken = 0L
+                    }
+                }
                 _snapshot.update {
                     it.copy(
                         activePlaybackLabel = "IDLE",
-                        activePriority = null,
+                        activePriority = synchronized(playbackStateLock) { currentPriority },
                         lastPlaybackResult = msg,
                         lastError = msg,
                     )
@@ -190,8 +205,18 @@ class JarvisAudioOutputCoordinator(
                 }
                 result
             } finally {
-                currentPriority = null
-                audioFocusController.abandonFocus()
+                val shouldRelease = synchronized(playbackStateLock) {
+                    if (activePlaybackToken == myToken) {
+                        currentPriority = null
+                        activePlaybackToken = 0L
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldRelease) {
+                    audioFocusController.abandonFocus()
+                }
             }
         }
     }
@@ -205,7 +230,7 @@ class JarvisAudioOutputCoordinator(
         if (!cfg.spokenResponsesEnabled) {
             return SpeechPlaybackResult.Disabled
         }
-        val active = currentPriority
+        val active = synchronized(playbackStateLock) { currentPriority }
         if (active != null && priority.level < active.level) {
             // Never interrupt greeting or command response with lower-priority preview.
             responseQueue.enqueue(VoiceOutputRequest(utteranceId, text, priority), active)
@@ -216,15 +241,25 @@ class JarvisAudioOutputCoordinator(
         }
 
         return outputMutex.withLock {
-            currentPriority = priority
+            val myToken = synchronized(playbackStateLock) {
+                tokenCounter += 1L
+                activePlaybackToken = tokenCounter
+                currentPriority = priority
+                tokenCounter
+            }
             val focusGranted = audioFocusController.requestAssistantFocus(cfg.duckOtherMedia)
             if (!focusGranted) {
                 val msg = "Audio focus denied by system."
-                currentPriority = null
+                synchronized(playbackStateLock) {
+                    if (activePlaybackToken == myToken) {
+                        currentPriority = null
+                        activePlaybackToken = 0L
+                    }
+                }
                 _snapshot.update {
                     it.copy(
                         activePlaybackLabel = "IDLE",
-                        activePriority = null,
+                        activePriority = synchronized(playbackStateLock) { currentPriority },
                         lastPlaybackResult = msg,
                         lastError = msg,
                     )
@@ -262,19 +297,56 @@ class JarvisAudioOutputCoordinator(
                 })
                 result
             } finally {
-                currentPriority = null
-                audioFocusController.abandonFocus()
+                val shouldRelease = synchronized(playbackStateLock) {
+                    if (activePlaybackToken == myToken) {
+                        currentPriority = null
+                        activePlaybackToken = 0L
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldRelease) {
+                    audioFocusController.abandonFocus()
+                }
             }
         }
     }
 
     fun stopAllOutput() {
         responseQueue.clear()
-        currentPriority = null
+        synchronized(playbackStateLock) {
+            tokenCounter += 1L
+            activePlaybackToken = 0L
+            currentPriority = null
+        }
         greetingAudioManager.cancelPlayback()
         ttsEngine.stopSpeaking()
         audioFocusController.abandonFocus()
         syncFromEngines(lastResultOverride = "Playback stopped")
+    }
+
+    /**
+     * Stops active or queued notification announcements ONLY without interrupting greeting,
+     * command responses, or stopping the Background Assistant.
+     */
+    fun stopNotificationPlaybackOnly() {
+        responseQueue.removeByPriority(PlaybackPriority.NOTIFICATION_ANNOUNCEMENT)
+        val shouldStopNotification = synchronized(playbackStateLock) {
+            if (currentPriority == PlaybackPriority.NOTIFICATION_ANNOUNCEMENT) {
+                tokenCounter += 1L
+                activePlaybackToken = 0L
+                currentPriority = null
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldStopNotification) {
+            ttsEngine.stopSpeaking()
+            audioFocusController.abandonFocus()
+            syncFromEngines(lastResultOverride = "Notification playback stopped")
+        }
     }
 
     fun updateConfiguration(config: VoiceConfiguration): VoiceConfiguration {
@@ -285,7 +357,11 @@ class JarvisAudioOutputCoordinator(
 
     fun shutdown() {
         responseQueue.clear()
-        currentPriority = null
+        synchronized(playbackStateLock) {
+            tokenCounter += 1L
+            activePlaybackToken = 0L
+            currentPriority = null
+        }
         greetingAudioManager.release()
         if (ttsEngine.configuration.value.stopSpeechOnShutdown) {
             ttsEngine.stopSpeaking()
@@ -303,6 +379,7 @@ class JarvisAudioOutputCoordinator(
     ) {
         val ttsSnap = ttsEngine.snapshot.value
         val greeting = greetingOverride ?: greetingAudioManager.cachedInfo()
+        val prioritySnapshot = synchronized(playbackStateLock) { currentPriority }
         _snapshot.update { prev ->
             prev.copy(
                 state = if (greetingAudioManager.isPlaying()) VoiceResponseState.PLAYING_GREETING else ttsSnap.state,
@@ -311,7 +388,7 @@ class JarvisAudioOutputCoordinator(
                 availableOfflineVoices = voicesOverride ?: ttsSnap.availableOfflineVoices,
                 ttsInitialized = ttsSnap.ttsInitialized,
                 activePlaybackLabel = if (isAnyOutputActive()) prev.activePlaybackLabel else "IDLE",
-                activePriority = currentPriority,
+                activePriority = prioritySnapshot,
                 lastSpokenText = ttsSnap.lastSpokenText ?: prev.lastSpokenText,
                 lastPlaybackResult = lastResultOverride ?: ttsSnap.lastPlaybackResult ?: prev.lastPlaybackResult,
                 lastError = lastErrorOverride ?: ttsSnap.lastError,

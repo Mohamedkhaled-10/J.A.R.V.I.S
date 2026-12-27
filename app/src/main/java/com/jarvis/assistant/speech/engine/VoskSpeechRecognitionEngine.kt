@@ -39,6 +39,10 @@ class VoskSpeechRecognitionEngine<M>(
     private val config: AudioCaptureConfiguration = AudioCaptureConfiguration(),
     private val engineScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val audioOwnershipCoordinator: AudioOwnershipCoordinator = AudioOwnershipCoordinator(),
+    private val grammarProvider: VoiceCommandGrammarProvider? = null,
+    private val grammarAwareSessionFactory: ((M, Float, VoiceCommandGrammarSnapshot?) -> SpeechRecognizerSession)? = null,
+    private val telemetryThrottleMs: Long = DEFAULT_UI_TELEMETRY_INTERVAL_MS,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : SpeechRecognitionEngine {
 
     private val _snapshot = MutableStateFlow(
@@ -54,13 +58,41 @@ class VoskSpeechRecognitionEngine<M>(
     override val snapshot: StateFlow<SpeechEngineSnapshot> = _snapshot.asStateFlow()
 
     private val loadingInProgress = AtomicBoolean(false)
+    private val sessionLock = Any()
 
     @Volatile
     private var activeSession: SpeechRecognizerSession? = null
 
+    @Volatile
+    private var lastTelemetryPublishMs: Long = 0L
+
+    @Volatile
+    private var lastPartialPublishMs: Long = 0L
+
+    @Volatile
+    private var lastObservedAudioState: AudioRecordingState? = null
+
+    @Volatile
+    private var lastObservedSilenceWarning: Boolean = false
+
     init {
         engineScope.launch {
             audioCaptureController.snapshot.collect { audio ->
+                val now = clockMs()
+                val stateChanged = audio.state != lastObservedAudioState
+                val silenceChanged = audio.silenceWarning != lastObservedSilenceWarning
+                val intervalElapsed = telemetryThrottleMs <= 0L ||
+                    lastTelemetryPublishMs == 0L ||
+                    (now - lastTelemetryPublishMs) >= telemetryThrottleMs
+                val isIdleReset = audio.state != AudioRecordingState.RECORDING && audio.audioLevel == 0f
+
+                if (!stateChanged && !silenceChanged && !isIdleReset && !intervalElapsed) {
+                    return@collect
+                }
+                lastObservedAudioState = audio.state
+                lastObservedSilenceWarning = audio.silenceWarning
+                lastTelemetryPublishMs = now
+
                 _snapshot.update { current ->
                     val updatedState = when {
                         audio.state == AudioRecordingState.RECORDING && current.engineState != SpeechEngineState.LISTENING ->
@@ -149,12 +181,17 @@ class VoskSpeechRecognitionEngine<M>(
         return try {
             when (val result = modelManager.loadModel()) {
                 is ModelLoadResult.Loaded -> {
+                    val grammarSnap = grammarProvider?.refreshSnapshot(forceAppRefresh = true)
                     _snapshot.update {
                         it.copy(
                             engineState = SpeechEngineState.READY,
                             isModelLoaded = true,
                             modelAssetsPresent = true,
                             lastError = null,
+                            grammarStatus = grammarSnap?.status ?: it.grammarStatus,
+                            grammarPhraseCount = grammarSnap?.uniquePhraseCount ?: it.grammarPhraseCount,
+                            grammarError = grammarSnap?.reason,
+                            isCompactGrammar = grammarSnap?.isCompactGrammar ?: it.isCompactGrammar,
                         )
                     }
                     true
@@ -173,6 +210,36 @@ class VoskSpeechRecognitionEngine<M>(
         } finally {
             loadingInProgress.set(false)
         }
+    }
+
+    override suspend fun refreshGrammar(forceAppRefresh: Boolean) {
+        val provider = grammarProvider ?: return
+        val grammarSnap = provider.refreshSnapshot(forceAppRefresh = forceAppRefresh)
+        _snapshot.update { current ->
+            current.copy(
+                grammarStatus = grammarSnap.status,
+                grammarPhraseCount = grammarSnap.uniquePhraseCount,
+                grammarError = grammarSnap.reason,
+                isCompactGrammar = grammarSnap.isCompactGrammar,
+            )
+        }
+    }
+
+    override suspend fun refreshGrammarIfNeeded() {
+        val provider = grammarProvider ?: return
+        val grammarSnap = provider.refreshIfNeeded(forceAppRefresh = false)
+        _snapshot.update { current ->
+            current.copy(
+                grammarStatus = grammarSnap.status,
+                grammarPhraseCount = grammarSnap.uniquePhraseCount,
+                grammarError = grammarSnap.reason,
+                isCompactGrammar = grammarSnap.isCompactGrammar,
+            )
+        }
+    }
+
+    override fun invalidateCommandGrammar() {
+        grammarProvider?.invalidateCommands()
     }
 
     override fun unloadModel() {
@@ -246,8 +313,14 @@ class VoskSpeechRecognitionEngine<M>(
             return false
         }
 
+        val grammarSnapshot = grammarProvider?.currentSnapshot()
         val session = try {
-            sessionFactory(model, config.sampleRateHz.toFloat())
+            val grammarFactory = grammarAwareSessionFactory
+            if (grammarFactory != null) {
+                grammarFactory(model, config.sampleRateHz.toFloat(), grammarSnapshot)
+            } else {
+                sessionFactory(model, config.sampleRateHz.toFloat())
+            }
         } catch (t: Throwable) {
             _snapshot.update {
                 it.copy(
@@ -261,8 +334,13 @@ class VoskSpeechRecognitionEngine<M>(
             audioOwnershipCoordinator.release(AudioOwner.VOSK_STT)
             return false
         }
-        activeSession = session
+        synchronized(sessionLock) {
+            activeSession = session
+        }
+        lastTelemetryPublishMs = 0L
+        lastPartialPublishMs = 0L
 
+        val voskSession = session as? VoskRecognizerSession
         _snapshot.update {
             it.copy(
                 partialTranscript = "",
@@ -271,15 +349,32 @@ class VoskSpeechRecognitionEngine<M>(
                 audioLevel = 0f,
                 elapsedMs = 0L,
                 silenceWarning = false,
+                recognitionMode = voskSession?.recognitionMode ?: it.recognitionMode,
+                grammarStatus = voskSession?.grammarStatus ?: grammarSnapshot?.status ?: it.grammarStatus,
+                grammarPhraseCount = voskSession?.grammarPhraseCount ?: grammarSnapshot?.uniquePhraseCount ?: it.grammarPhraseCount,
+                grammarError = voskSession?.grammarError ?: grammarSnapshot?.reason,
+                isCompactGrammar = grammarSnapshot?.isCompactGrammar ?: it.isCompactGrammar,
             )
         }
 
         val started = audioCaptureController.startCapture(
             onAudioChunk = { data, length ->
-                val partial = activeSession?.acceptAudioChunk(data, length).orEmpty()
+                val currentSession = synchronized(sessionLock) { activeSession }
+                val partial = currentSession?.acceptAudioChunk(data, length).orEmpty()
                 if (partial.isNotEmpty() && audioCaptureController.isRecording) {
-                    _snapshot.update { current ->
-                        current.copy(partialTranscript = partial)
+                    val now = clockMs()
+                    val shouldPublish = telemetryThrottleMs <= 0L ||
+                        lastPartialPublishMs == 0L ||
+                        (now - lastPartialPublishMs) >= telemetryThrottleMs
+                    if (shouldPublish) {
+                        lastPartialPublishMs = now
+                        _snapshot.update { current ->
+                            if (current.partialTranscript == partial) {
+                                current
+                            } else {
+                                current.copy(partialTranscript = partial)
+                            }
+                        }
                     }
                 }
             },
@@ -348,7 +443,8 @@ class VoskSpeechRecognitionEngine<M>(
             is AudioCaptureResult.Completed -> {
                 _snapshot.update { it.copy(engineState = SpeechEngineState.PROCESSING) }
                 val recognized = try {
-                    activeSession?.finalizeResult(
+                    val currentSession = synchronized(sessionLock) { activeSession }
+                    currentSession?.finalizeResult(
                         durationMs = result.durationMs,
                         reachedMaxDuration = result.reachedMaxDuration,
                     )
@@ -381,6 +477,10 @@ class VoskSpeechRecognitionEngine<M>(
                         elapsedMs = result.durationMs,
                         silenceWarning = false,
                         lastError = null,
+                        recognitionMode = recognized?.recognitionMode ?: it.recognitionMode,
+                        grammarStatus = recognized?.grammarStatus ?: it.grammarStatus,
+                        grammarPhraseCount = recognized?.grammarPhraseCount ?: it.grammarPhraseCount,
+                        grammarError = recognized?.grammarError ?: it.grammarError,
                     )
                 }
             }
@@ -414,9 +514,16 @@ class VoskSpeechRecognitionEngine<M>(
     }
 
     private fun closeActiveSession() {
-        val current = activeSession
-        activeSession = null
+        val current = synchronized(sessionLock) {
+            val existing = activeSession
+            activeSession = null
+            existing
+        }
         current?.close()
         audioOwnershipCoordinator.release(AudioOwner.VOSK_STT)
+    }
+
+    companion object {
+        const val DEFAULT_UI_TELEMETRY_INTERVAL_MS = 125L
     }
 }

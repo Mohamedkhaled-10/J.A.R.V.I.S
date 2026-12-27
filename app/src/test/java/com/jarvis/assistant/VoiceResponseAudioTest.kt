@@ -910,6 +910,7 @@ class VoiceResponseAudioTest {
             confirmationTimeoutMs = confirmationTimeoutMs,
             wakeDebounceMs = 0L,
             captureConfig = CommandCaptureConfig(initialNoSpeechTimeoutMs = 200L, maxDurationMs = 500L),
+            continuousConversationEnabled = false,
         )
         activeCoordinator = coordinator
         return PipelineFixture(coordinator, wakeSession, captureSession, ttsAdapter, audioOutputCoordinator)

@@ -30,14 +30,16 @@ enum class VoiceResponseState(
 }
 
 /**
- * Explicit playback priority order (higher numeric value wins).
+ * Explicit playback priority order (higher numeric value wins):
+ * USER_STOP > EMERGENCY_SHUTDOWN > GREETING > COMMAND_RESPONSE > NOTIFICATION_ANNOUNCEMENT > PREVIEW.
  */
 enum class PlaybackPriority(val level: Int) {
     PREVIEW(1),
-    COMMAND_RESPONSE(2),
-    GREETING(3),
-    EMERGENCY_SHUTDOWN(4),
-    USER_STOP(5),
+    NOTIFICATION_ANNOUNCEMENT(2),
+    COMMAND_RESPONSE(3),
+    GREETING(4),
+    EMERGENCY_SHUTDOWN(5),
+    USER_STOP(6),
 }
 
 /**

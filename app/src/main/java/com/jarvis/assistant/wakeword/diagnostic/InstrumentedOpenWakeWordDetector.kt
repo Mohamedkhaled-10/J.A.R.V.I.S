@@ -410,6 +410,9 @@ class InstrumentedOpenWakeWordDetector(
         }
     }
 
+    val isAudioReleased: Boolean
+        get() = !running.get() && activeAudioRecord == null && (audioThread?.isAlive != true)
+
     override fun stop() {
         running.set(false)
         val record = activeAudioRecord
@@ -425,12 +428,17 @@ class InstrumentedOpenWakeWordDetector(
         val thread = audioThread
         if (thread != null && thread !== Thread.currentThread()) {
             try {
-                thread.join(1_500L)
+                thread.join(2_000L)
+                if (thread.isAlive) {
+                    // Retry once after interrupting read/sleep before declaring release failure.
+                    thread.interrupt()
+                    thread.join(1_000L)
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
         }
-        if (record != null) {
+        if (record != null && (thread == null || !thread.isAlive || thread === Thread.currentThread())) {
             releaseAudioRecordSafely(record)
         }
         tracker.flushSnapshot()

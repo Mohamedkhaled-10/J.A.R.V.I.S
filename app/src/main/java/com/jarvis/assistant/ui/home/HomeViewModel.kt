@@ -8,6 +8,7 @@ import com.jarvis.assistant.background.service.ServiceStartResult
 import com.jarvis.assistant.background.session.AssistantServiceState
 import com.jarvis.assistant.background.session.BackgroundAssistantSettings
 import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
+import com.jarvis.assistant.background.session.ConversationState
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
 import com.jarvis.assistant.data.FoundationRepository
@@ -19,6 +20,11 @@ import com.jarvis.assistant.device.control.DeviceActionExecutor
 import com.jarvis.assistant.domain.model.AssistantState
 import com.jarvis.assistant.domain.model.CommandSummary
 import com.jarvis.assistant.domain.repository.CommandRepository
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.access.NotificationAccessSnapshot
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.model.NotificationGlobalSettings
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 import com.jarvis.assistant.speech.engine.SpeechRecognitionEngine
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.wakeword.engine.WakeWordDetectionEngine
@@ -51,6 +57,9 @@ class HomeViewModel(
     private val serviceController: JarvisServiceController? = null,
     private val notificationPermissionChecker: NotificationPermissionChecker? = null,
     private val microphonePermissionManager: MicrophonePermissionManager? = null,
+    private val notificationAccessChecker: NotificationAccessChecker? = null,
+    private val notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    private val notificationHistoryRepository: NotificationHistoryRepository? = null,
 ) : ViewModel() {
 
     private val initialTelemetry = foundationRepository.getDeviceTelemetry()
@@ -85,11 +94,31 @@ class HomeViewModel(
         Triple(bgSnap, bgSettings, overlay)
     }
 
+    private val notifAccessFlow = notificationAccessChecker?.snapshot
+        ?: flowOf(NotificationAccessSnapshot())
+    private val notifGlobalFlow = notificationPreferencesRepository?.globalSettings
+        ?: flowOf(NotificationGlobalSettings())
+    private val notifRulesFlow = notificationPreferencesRepository?.appRules
+        ?: flowOf(emptyMap())
+    private val notifHistoryCountFlow = notificationHistoryRepository?.observeCount()
+        ?: flowOf(0)
+
+    private val notifFlow = combine(
+        notifAccessFlow,
+        notifGlobalFlow,
+        notifRulesFlow,
+        notifHistoryCountFlow,
+    ) { access, global, rules, histCount ->
+        val allowedApps = rules.values.count { it.processNotifications }
+        Triple(access, global, allowedApps to histCount)
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         baseFlow,
         wakeWordFlow,
         bgFlow,
-    ) { (summary, logCount, speechSnap), wakeSnap, (bgSnap, bgSettings, overlay) ->
+        notifFlow,
+    ) { (summary, logCount, speechSnap), wakeSnap, (bgSnap, bgSettings, overlay), (notifAccess, notifGlobal, notifCounts) ->
         val caps = deviceActionExecutor.getCapabilities()
         val notifGranted = notificationPermissionChecker?.isGranted() ?: bgSnap.notificationPermissionGranted
         val micGranted = microphonePermissionManager?.isGranted()
@@ -102,22 +131,33 @@ class HomeViewModel(
             wakeModelLoaded = bgSnap.wakeModelLoaded || wakeSnap.isModelLoaded,
             voskModelLoaded = bgSnap.voskModelLoaded || speechSnap.isModelLoaded,
         )
-        val effectiveAssistantState = when (mergedBgSnap.serviceState) {
-            AssistantServiceState.STANDBY_LISTENING,
-            AssistantServiceState.STARTING,
-            AssistantServiceState.LOADING_MODELS,
-            AssistantServiceState.STARTING_WAKE_DETECTION,
-            AssistantServiceState.RETURNING_TO_STANDBY,
+        val effectiveAssistantState = when (mergedBgSnap.conversationState) {
+            ConversationState.WAKE_WORD_STANDBY,
+            ConversationState.CONVERSATION_ACTIVE,
+            ConversationState.RETURNING_TO_STANDBY,
             -> AssistantState.READY
-            AssistantServiceState.WAKE_DETECTED,
-            AssistantServiceState.COMMAND_LISTENING,
-            -> AssistantState.LISTENING
-            AssistantServiceState.COMMAND_PROCESSING,
-            AssistantServiceState.AWAITING_CONFIRMATION,
-            -> AssistantState.PROCESSING
-            AssistantServiceState.COMMAND_EXECUTING -> AssistantState.EXECUTING
-            AssistantServiceState.ERROR -> AssistantState.ERROR
-            else -> initialAssistantState
+            ConversationState.INITIAL_GREETING,
+            ConversationState.SPEAKING_RESPONSE,
+            -> AssistantState.EXECUTING
+            ConversationState.LISTENING_FOR_COMMAND -> AssistantState.LISTENING
+            ConversationState.PROCESSING_COMMAND -> AssistantState.PROCESSING
+            ConversationState.SERVICE_STOPPED -> when (mergedBgSnap.serviceState) {
+                AssistantServiceState.STANDBY_LISTENING,
+                AssistantServiceState.STARTING,
+                AssistantServiceState.LOADING_MODELS,
+                AssistantServiceState.STARTING_WAKE_DETECTION,
+                AssistantServiceState.RETURNING_TO_STANDBY,
+                -> AssistantState.READY
+                AssistantServiceState.WAKE_DETECTED,
+                AssistantServiceState.COMMAND_LISTENING,
+                -> AssistantState.LISTENING
+                AssistantServiceState.COMMAND_PROCESSING,
+                AssistantServiceState.AWAITING_CONFIRMATION,
+                -> AssistantState.PROCESSING
+                AssistantServiceState.COMMAND_EXECUTING -> AssistantState.EXECUTING
+                AssistantServiceState.ERROR -> AssistantState.ERROR
+                else -> initialAssistantState
+            }
         }
         HomeUiState(
             assistantState = effectiveAssistantState,
@@ -153,6 +193,11 @@ class HomeViewModel(
             activityLogCount = logCount,
             voiceEngineConfigured = true,
             backgroundWakeWordConfigured = serviceController != null,
+            notificationIntelligenceAvailable = notificationPreferencesRepository != null || notificationAccessChecker != null,
+            notificationAccessSnapshot = notifAccess,
+            notificationGlobalSettings = notifGlobal,
+            notificationAllowedAppsCount = notifCounts.first,
+            notificationHistoryCount = notifCounts.second,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -172,12 +217,25 @@ class HomeViewModel(
             activityLogCount = 0,
             voiceEngineConfigured = true,
             backgroundWakeWordConfigured = serviceController != null,
+            notificationIntelligenceAvailable = notificationPreferencesRepository != null || notificationAccessChecker != null,
+            notificationAccessSnapshot = notificationAccessChecker?.snapshot?.value ?: NotificationAccessSnapshot(),
+            notificationGlobalSettings = notificationPreferencesRepository?.currentGlobalSettings()
+                ?: NotificationGlobalSettings(),
         ),
     )
 
     init {
         viewModelScope.launch {
             commandRepository.ensureSeeded()
+        }
+        notificationHistoryRepository?.let { repo ->
+            viewModelScope.launch {
+                try {
+                    repo.enforceRetentionAndCap()
+                } catch (_: Throwable) {
+                    // Safe non-fatal startup maintenance
+                }
+            }
         }
         refreshCapabilities()
     }
@@ -186,6 +244,7 @@ class HomeViewModel(
         deviceActionExecutor.refreshCapabilities()
         speechRecognitionEngine.refreshPermissionStatus()
         wakeWordDetectionEngine?.refreshStatus()
+        notificationAccessChecker?.refresh()
         backgroundAssistantRepository?.updateSnapshot { snap ->
             snap.copy(
                 notificationPermissionGranted = notificationPermissionChecker?.isGranted() ?: snap.notificationPermissionGranted,
@@ -217,6 +276,11 @@ class HomeViewModel(
     fun onStopBackgroundAssistantClicked() {
         overlayState.update { it.copy(serviceStartError = null) }
         serviceController?.requestStop()
+    }
+
+    fun onStandByClicked() {
+        overlayState.update { it.copy(serviceStartError = null) }
+        serviceController?.requestStandBy()
     }
 
     fun dismissMicRationaleDialog() {
@@ -307,6 +371,9 @@ class HomeViewModel(
             serviceController: JarvisServiceController? = null,
             notificationPermissionChecker: NotificationPermissionChecker? = null,
             microphonePermissionManager: MicrophonePermissionManager? = null,
+            notificationAccessChecker: NotificationAccessChecker? = null,
+            notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+            notificationHistoryRepository: NotificationHistoryRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -321,6 +388,9 @@ class HomeViewModel(
                     serviceController = serviceController,
                     notificationPermissionChecker = notificationPermissionChecker,
                     microphonePermissionManager = microphonePermissionManager,
+                    notificationAccessChecker = notificationAccessChecker,
+                    notificationPreferencesRepository = notificationPreferencesRepository,
+                    notificationHistoryRepository = notificationHistoryRepository,
                 ) as T
             }
         }

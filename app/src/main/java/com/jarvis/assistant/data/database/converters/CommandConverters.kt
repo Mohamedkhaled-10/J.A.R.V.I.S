@@ -5,6 +5,7 @@ import com.jarvis.assistant.device.control.ControlResultStatus
 import com.jarvis.assistant.device.control.ExecutionSource
 import com.jarvis.assistant.domain.model.CommandActionType
 import com.jarvis.assistant.domain.model.CommandCategory
+import com.jarvis.assistant.notifications.model.ContentAvailability
 
 class CommandConverters {
     @TypeConverter
@@ -38,4 +39,12 @@ class CommandConverters {
     fun toExecutionSource(raw: String): ExecutionSource =
         ExecutionSource.entries.firstOrNull { it.name == raw }
             ?: throw IllegalArgumentException("Unknown ExecutionSource persisted in database: $raw")
+
+    @TypeConverter
+    fun fromContentAvailability(availability: ContentAvailability): String = availability.name
+
+    @TypeConverter
+    fun toContentAvailability(raw: String): ContentAvailability =
+        ContentAvailability.entries.firstOrNull { it.name == raw }
+            ?: ContentAvailability.UNAVAILABLE
 }

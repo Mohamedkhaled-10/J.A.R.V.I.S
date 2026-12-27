@@ -123,6 +123,12 @@ class FoundationRepository {
             declaredInManifest = false,
         ),
         PermissionOverviewItem(
+            permissionName = "BIND_NOTIFICATION_LISTENER_SERVICE (Service)",
+            purpose = "Special Android Notification Access opt-in protected on <service> only. Disabled by default until user grants access; all apps default OFF.",
+            statusLabel = "MANUAL OPT-IN",
+            declaredInManifest = false,
+        ),
+        PermissionOverviewItem(
             permissionName = "Package Visibility (<queries>)",
             purpose = "Narrow ACTION_MAIN / CATEGORY_LAUNCHER (OPEN_APP) and android.intent.action.TTS_SERVICE (local TTS engines) queries. No QUERY_ALL_PACKAGES.",
             statusLabel = "NARROW SCOPE",

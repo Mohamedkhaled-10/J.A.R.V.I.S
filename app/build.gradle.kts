@@ -16,9 +16,9 @@ android {
     applicationId = "com.jarvis.assistant"
     minSdk = 26
     targetSdk = 37
-    // Phase 08: Voice Response & Audio Experience
-    versionCode = 8
-    versionName = "1.7.0"
+    // Phase 09/10 Regression Fix: Critical Wake-to-Vosk Handoff Repair & Diagnostics
+    versionCode = 14
+    versionName = "1.9.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

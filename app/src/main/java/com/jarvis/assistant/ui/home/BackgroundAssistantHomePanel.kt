@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
@@ -36,6 +37,7 @@ import com.example.R
 import com.jarvis.assistant.background.session.AssistantServiceState
 import com.jarvis.assistant.background.session.BackgroundAssistantSettings
 import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
+import com.jarvis.assistant.background.session.ConversationState
 import com.jarvis.assistant.core.design.HudPanel
 import com.jarvis.assistant.core.design.HudSectionHeader
 import com.jarvis.assistant.core.design.JarvisThemeTokens
@@ -51,6 +53,7 @@ fun BackgroundAssistantHomePanel(
     errorMessage: String?,
     onStartClicked: () -> Unit,
     onStopClicked: () -> Unit,
+    onStandByClicked: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -115,6 +118,27 @@ fun BackgroundAssistantHomePanel(
             label = "Service Status",
             value = snapshot.serviceState.displayLabel,
             valueColor = stateAccent,
+        )
+        KeyValueRow(
+            label = "Conversation State",
+            value = snapshot.conversationState.displayLabel,
+            valueColor = when (snapshot.conversationState) {
+                ConversationState.LISTENING_FOR_COMMAND,
+                ConversationState.CONVERSATION_ACTIVE,
+                ConversationState.INITIAL_GREETING,
+                ConversationState.SPEAKING_RESPONSE,
+                -> extended.statusComplete
+                ConversationState.PROCESSING_COMMAND,
+                ConversationState.RETURNING_TO_STANDBY,
+                -> MaterialTheme.colorScheme.primary
+                ConversationState.WAKE_WORD_STANDBY -> MaterialTheme.colorScheme.secondary
+                ConversationState.SERVICE_STOPPED -> extended.statusOffline
+            },
+        )
+        KeyValueRow(
+            label = "Session Greeting / Timeout",
+            value = "${if (snapshot.hasPlayedInitialGreeting) "PLAYED" else "PENDING"} • ${snapshot.conversationTimeoutOption.label}",
+            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         KeyValueRow(
             label = "Wake Word Engine",
@@ -209,6 +233,25 @@ fun BackgroundAssistantHomePanel(
             value = snapshot.lastActionResult ?: "None yet",
             showDivider = false,
         )
+
+        if (snapshot.pendingAppLaunch != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = extended.goldSurface.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, extended.statusAmber.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_bg_pending_launch_banner"),
+            ) {
+                Text(
+                    text = "Tap OPEN ${snapshot.pendingAppLaunch.label.uppercase(Locale.US)} in notification to open on Android 16.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extended.goldAccent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
 
         if (snapshot.pendingConfirmation != null && !snapshot.pendingConfirmation.consumed) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -305,6 +348,32 @@ fun BackgroundAssistantHomePanel(
                     )
                 }
             } else {
+                val canStandBy = snapshot.conversationState != ConversationState.WAKE_WORD_STANDBY &&
+                    snapshot.conversationState != ConversationState.SERVICE_STOPPED
+                if (canStandBy) {
+                    OutlinedButton(
+                        onClick = onStandByClicked,
+                        enabled = backgroundAvailable,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, extended.cyanStroke),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_bg_standby_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PauseCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.bg_standby_button),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Button(
                     onClick = onStopClicked,
                     enabled = backgroundAvailable,

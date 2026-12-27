@@ -7,8 +7,13 @@ import android.media.MediaRecorder
 import com.jarvis.assistant.speech.audio.AudioCaptureConfiguration
 import com.jarvis.assistant.speech.engine.ModelLoadResult
 import com.jarvis.assistant.speech.engine.SpeechModelManager
+import com.jarvis.assistant.speech.engine.VoiceCommandGrammarProvider
+import com.jarvis.assistant.speech.engine.VoskRecognizerFactory
+import com.jarvis.assistant.speech.engine.VoskRecognizerHandle
 import com.jarvis.assistant.speech.engine.VoskRecognizerSession
+import com.jarvis.assistant.speech.model.SpeechAlternative
 import com.jarvis.assistant.speech.model.SpeechRecognitionResult
+import com.jarvis.assistant.speech.model.WordRecognitionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +22,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.vosk.Model
-import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
@@ -54,6 +58,7 @@ sealed interface CommandCaptureResult {
 
     data class Failed(
         val message: String,
+        val errorCategory: CommandCaptureErrorCategory = CommandCaptureErrorCategory.UNEXPECTED_ERROR,
     ) : CommandCaptureResult
 }
 
@@ -69,13 +74,22 @@ interface CommandCaptureSession {
         config: CommandCaptureConfig = CommandCaptureConfig(),
         onPartialTranscript: (String) -> Unit = {},
     ): CommandCaptureResult
+    suspend fun captureSingleCommand(
+        config: CommandCaptureConfig,
+        onPartialTranscript: (String) -> Unit,
+        onListeningStarted: () -> Unit,
+    ): CommandCaptureResult {
+        onListeningStarted()
+        return captureSingleCommand(config, onPartialTranscript)
+    }
     fun cancel()
     fun releaseResources()
 }
 
 /**
- * Real local Vosk background command capture sharing the existing [SpeechModelManager] instance
- * from `JarvisAppContainer` (zero duplicate Vosk Model allocation).
+ * Real local Vosk background command capture sharing the existing [SpeechModelManager] instance,
+ * [VoiceCommandGrammarProvider], and [VoskRecognizerFactory] from `JarvisAppContainer`
+ * (zero duplicate Vosk Model allocation and identical grammar/N-best behavior with Voice Test).
  *
  * Guarantees:
  * - Zero raw PCM saved or uploaded.
@@ -86,6 +100,8 @@ class VoskBackgroundCommandCaptureSession(
     private val modelManager: SpeechModelManager<Model>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val grammarProvider: VoiceCommandGrammarProvider? = null,
+    private val recognizerFactory: VoskRecognizerFactory<Model> = VoskRecognizerFactory.native(),
 ) : CommandCaptureSession {
 
     private val capturing = AtomicBoolean(false)
@@ -106,75 +122,142 @@ class VoskBackgroundCommandCaptureSession(
         }
     }
 
+    override suspend fun captureSingleCommand(
+        config: CommandCaptureConfig,
+        onPartialTranscript: (String) -> Unit,
+    ): CommandCaptureResult = captureSingleCommand(
+        config = config,
+        onPartialTranscript = onPartialTranscript,
+        onListeningStarted = {},
+    )
+
     @SuppressLint("MissingPermission")
     override suspend fun captureSingleCommand(
         config: CommandCaptureConfig,
         onPartialTranscript: (String) -> Unit,
+        onListeningStarted: () -> Unit,
     ): CommandCaptureResult = withContext(ioDispatcher) {
         if (!capturing.compareAndSet(false, true)) {
-            return@withContext CommandCaptureResult.Failed("A command capture session is already active.")
+            return@withContext CommandCaptureResult.Failed(
+                message = "A command capture session is already active.",
+                errorCategory = CommandCaptureErrorCategory.ALREADY_CAPTURING,
+            )
         }
         cancelled.set(false)
 
-        val model = modelManager.loadedModel ?: run {
-            when (val load = modelManager.loadModel()) {
-                is ModelLoadResult.Loaded -> load.model
-                is ModelLoadResult.Failed -> {
-                    capturing.set(false)
-                    return@withContext CommandCaptureResult.Failed(load.error.message)
+        var record: AudioRecord? = null
+        var recognizerHandle: VoskRecognizerHandle? = null
+        try {
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
+            }
+
+            val model = modelManager.loadedModel ?: run {
+                when (val load = modelManager.loadModel()) {
+                    is ModelLoadResult.Loaded -> load.model
+                    is ModelLoadResult.Failed -> {
+                        return@withContext CommandCaptureResult.Failed(
+                            message = load.error.message,
+                            errorCategory = CommandCaptureErrorCategory.MODEL_UNAVAILABLE,
+                        )
+                    }
                 }
             }
-        }
 
-        if (config.wakeToCommandDelayMs > 0L) {
-            delay(config.wakeToCommandDelayMs)
-        }
-        if (cancelled.get() || !currentCoroutineContext().isActive) {
-            capturing.set(false)
-            return@withContext CommandCaptureResult.Cancelled
-        }
+            if (config.wakeToCommandDelayMs > 0L) {
+                delay(config.wakeToCommandDelayMs)
+            }
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
+            }
 
-        val minBuf = AudioRecord.getMinBufferSize(
-            config.sampleRateHz,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        if (minBuf == AudioRecord.ERROR || minBuf == AudioRecord.ERROR_BAD_VALUE || minBuf <= 0) {
-            capturing.set(false)
-            return@withContext CommandCaptureResult.Failed(
-                "AudioRecord does not support 16 kHz mono PCM16 (code $minBuf).",
+            // Refresh command grammar snapshot off the main thread right before creating recognizer.
+            val grammarSnapshot = try {
+                grammarProvider?.refreshSnapshot()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                null
+            }
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
+            }
+
+            val minBuf = AudioRecord.getMinBufferSize(
+                config.sampleRateHz,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
             )
-        }
-
-        val bufferBytes = maxOf(minBuf * 2, config.sampleRateHz) // >= 500 ms buffer
-        val record = createAudioRecord(config.sampleRateHz, bufferBytes)
-            ?: run {
-                capturing.set(false)
+            if (minBuf == AudioRecord.ERROR || minBuf == AudioRecord.ERROR_BAD_VALUE || minBuf <= 0) {
                 return@withContext CommandCaptureResult.Failed(
-                    "Unable to initialize AudioRecord for background command capture.",
+                    message = "AudioRecord does not support 16 kHz mono PCM16 (code $minBuf).",
+                    errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_UNAVAILABLE,
                 )
             }
-        activeAudioRecord = record
 
-        var recognizer: Recognizer? = null
-        val startMs = clockMs()
-        var lastActivityMs = startMs
-        var heardSpeech = false
-        var endpointDetected = false
-        var timedOut = false
-        var latestText = ""
-        val segments = mutableListOf<String>()
-
-        try {
-            recognizer = Recognizer(model, config.sampleRateHz.toFloat()).apply {
-                setWords(true)
+            val bufferBytes = maxOf(minBuf * 2, config.sampleRateHz) // >= 500 ms buffer
+            val createdRecord = createAudioRecord(config.sampleRateHz, bufferBytes)
+                ?: return@withContext CommandCaptureResult.Failed(
+                    message = "Unable to initialize AudioRecord for background command capture.",
+                    errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_INIT_FAILED,
+                )
+            record = createdRecord
+            activeAudioRecord = createdRecord
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
             }
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+
+            val startMs = clockMs()
+            var lastActivityMs = startMs
+            var heardSpeech = false
+            var endpointDetected = false
+            var timedOut = false
+            var latestText = ""
+            val segments = mutableListOf<String>()
+            val words = mutableListOf<WordRecognitionResult>()
+            var alternatives: List<SpeechAlternative> = emptyList()
+            var parseError: String? = null
+
+            val created = try {
+                recognizerFactory.create(
+                    model = model,
+                    sampleRateHz = config.sampleRateHz.toFloat(),
+                    grammarSnapshot = grammarSnapshot,
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
                 return@withContext CommandCaptureResult.Failed(
-                    "AudioRecord failed to enter RECORDSTATE_RECORDING for command capture.",
+                    message = "Failed to initialize Vosk recognizer: ${t.message ?: t.javaClass.simpleName}",
+                    errorCategory = CommandCaptureErrorCategory.RECOGNIZER_INIT_FAILED,
                 )
             }
+            recognizerHandle = created.handle
+
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
+            }
+
+            try {
+                createdRecord.startRecording()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                return@withContext CommandCaptureResult.Failed(
+                    message = "AudioRecord.startRecording threw: ${t.message ?: t.javaClass.simpleName}",
+                    errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_START_FAILED,
+                )
+            }
+            if (createdRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                return@withContext CommandCaptureResult.Failed(
+                    message = "AudioRecord failed to enter RECORDSTATE_RECORDING for command capture.",
+                    errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_START_FAILED,
+                )
+            }
+            if (cancelled.get() || !currentCoroutineContext().isActive) {
+                return@withContext CommandCaptureResult.Cancelled
+            }
+            onListeningStarted()
 
             val pcmBytes = ByteArray(4_096)
             while (!cancelled.get() && currentCoroutineContext().isActive) {
@@ -184,10 +267,11 @@ class VoskBackgroundCommandCaptureSession(
                     break
                 }
 
-                val read = record.read(pcmBytes, 0, pcmBytes.size)
+                val read = createdRecord.read(pcmBytes, 0, pcmBytes.size)
                 if (read < 0) {
                     return@withContext CommandCaptureResult.Failed(
-                        "AudioRecord.read failed during command capture (code $read).",
+                        message = "AudioRecord.read failed during command capture (code $read).",
+                        errorCategory = CommandCaptureErrorCategory.AUDIO_READ_ERROR,
                     )
                 }
                 if (read == 0) {
@@ -201,20 +285,33 @@ class VoskBackgroundCommandCaptureSession(
                     lastActivityMs = now
                 }
 
-                val isFinalSegment = recognizer.acceptWaveForm(pcmBytes, read)
+                val isFinalSegment = recognizerHandle.acceptWaveForm(pcmBytes, read)
                 if (isFinalSegment) {
-                    val parsed = VoskRecognizerSession.parseResultJson(recognizer.result)
+                    val parsed = VoskRecognizerSession.parseResultJson(recognizerHandle.result)
+                    if (parsed.parseError != null) {
+                        parseError = parsed.parseError
+                    }
                     if (parsed.text.isNotBlank()) {
+                        val priorPrefix = segments.joinToString(" ").trim()
                         segments.add(parsed.text)
+                        words.addAll(parsed.words)
+                        alternatives = VoskRecognizerSession.mergeSegmentAlternatives(
+                            existingPrefix = priorPrefix,
+                            existingAlternatives = alternatives,
+                            newPrimary = parsed.text,
+                            newAlternatives = parsed.alternatives,
+                        )
                         latestText = segments.joinToString(" ").trim()
                         heardSpeech = true
                         endpointDetected = true
                         onPartialTranscript(latestText)
                         // Single-command capture completes immediately upon real Vosk phrase endpoint.
                         break
+                    } else if (alternatives.isEmpty() && parsed.alternatives.isNotEmpty()) {
+                        alternatives = parsed.alternatives
                     }
                 } else {
-                    val partial = VoskRecognizerSession.parsePartialJson(recognizer.partialResult)
+                    val partial = VoskRecognizerSession.parsePartialJson(recognizerHandle.partialResult)
                     if (partial.isNotBlank()) {
                         heardSpeech = true
                         lastActivityMs = now
@@ -241,50 +338,80 @@ class VoskBackgroundCommandCaptureSession(
                 return@withContext CommandCaptureResult.Cancelled
             }
 
-            val finalParsed = VoskRecognizerSession.parseResultJson(recognizer.finalResult)
-            if (finalParsed.text.isNotBlank()) {
-                segments.add(finalParsed.text)
+            val finalParsed = VoskRecognizerSession.parseResultJson(recognizerHandle.finalResult)
+            if (finalParsed.parseError != null) {
+                parseError = finalParsed.parseError
             }
-            val exactTranscript = segments.filter { it.isNotBlank() }.joinToString(" ").trim()
-            val durationMs = (clockMs() - startMs).coerceAtLeast(0L)
+            if (finalParsed.text.isNotBlank()) {
+                val priorPrefix = segments.joinToString(" ").trim()
+                segments.add(finalParsed.text)
+                words.addAll(finalParsed.words)
+                alternatives = VoskRecognizerSession.mergeSegmentAlternatives(
+                    existingPrefix = priorPrefix,
+                    existingAlternatives = alternatives,
+                    newPrimary = finalParsed.text,
+                    newAlternatives = finalParsed.alternatives,
+                )
+            } else if (alternatives.isEmpty() && finalParsed.alternatives.isNotEmpty()) {
+                alternatives = finalParsed.alternatives
+            }
 
-            if (exactTranscript.isEmpty()) {
+            val durationMs = (clockMs() - startMs).coerceAtLeast(0L)
+            val recognitionResult = VoskRecognizerSession.buildRecognitionResult(
+                segments = segments,
+                words = words,
+                durationMs = durationMs,
+                reachedMaxDuration = timedOut,
+                alternatives = alternatives,
+                recognitionMode = created.recognitionMode,
+                grammarStatus = created.grammarStatus,
+                grammarPhraseCount = created.grammarPhraseCount,
+                grammarError = created.errorMessage,
+                parseError = parseError,
+            )
+
+            if (recognitionResult.isEmpty) {
                 CommandCaptureResult.Empty(
                     durationMs = durationMs,
                     reason = if (timedOut) "No speech detected before timeout." else "Empty transcript.",
                 )
             } else {
                 CommandCaptureResult.Captured(
-                    transcript = exactTranscript,
+                    transcript = recognitionResult.transcript,
                     durationMs = durationMs,
                     endpointDetected = endpointDetected,
                     timedOut = timedOut,
+                    result = recognitionResult,
                 )
             }
         } catch (_: CancellationException) {
             CommandCaptureResult.Cancelled
         } catch (t: Throwable) {
             CommandCaptureResult.Failed(
-                "Command capture failed: ${t.message ?: t.javaClass.simpleName}",
+                message = "Command capture failed: ${t.message ?: t.javaClass.simpleName}",
+                errorCategory = CommandCaptureErrorCategory.UNEXPECTED_ERROR,
             )
         } finally {
-            try {
-                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    record.stop()
+            val rec = record
+            if (rec != null) {
+                try {
+                    if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        rec.stop()
+                    }
+                } catch (_: Throwable) {
+                    // Safe cleanup
                 }
-            } catch (_: Throwable) {
-                // Safe cleanup
+                try {
+                    rec.release()
+                } catch (_: Throwable) {
+                    // Safe cleanup
+                }
+                if (activeAudioRecord === rec) {
+                    activeAudioRecord = null
+                }
             }
             try {
-                record.release()
-            } catch (_: Throwable) {
-                // Safe cleanup
-            }
-            if (activeAudioRecord === record) {
-                activeAudioRecord = null
-            }
-            try {
-                recognizer?.close()
+                recognizerHandle?.close()
             } catch (_: Throwable) {
                 // Safe cleanup
             }

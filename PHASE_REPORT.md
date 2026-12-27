@@ -1,3 +1,139 @@
+# J.A.R.V.I.S — v1.9.2 Wake-to-Vosk Handoff Repair Report
+
+**Task:** Critical Wake-to-Vosk Handoff Regression Repair & Verification  
+**Version:** `1.9.2` (`versionCode = 14`)  
+**Package / Application ID:** `com.jarvis.assistant`  
+**Resource Namespace:** `com.example` (preserved)  
+**Target Device:** vivo Y19s Pro / vivo V2507 (Android 16, API 36)  
+**Status:** `FIX VERIFIED — AUTOMATED TESTS PASSED — DEVICE VALIDATION PENDING`
+
+### Summary of Root Causes & Repairs
+- **Stale Notification Drain Clobbering First Command Handoff:** `BackgroundAssistantCoordinator` now tracks `notificationDrainJob`, increments `drainGeneration` inside `handleWakeCallback()`, cancels any active notification drain immediately on wake, and serializes microphone handoff transitions via `sessionMutex`, preventing delayed `enterWakeStandby()` calls from resetting `LISTENING_FOR_COMMAND` back to `WAKE_WORD_STANDBY`.
+- **Standby Return Lockout (`handlingWake`):** Cleared `handlingWake` upon entering active conversation (`conversationActive = true`) and inside `returnToStandbyAfterCooldown()` so `STAND_BY`, inactivity timeout, and cancellation transitions always re-enter `WAKE_WORD_STANDBY`.
+- **Tokenized Audio Output & Greeting Safety:** `JarvisAudioOutputCoordinator` guards `currentPriority` / `activePlaybackToken` under `playbackStateLock` so `stopNotificationPlaybackOnly()` and preempted `finally` blocks never abandon an interrupting greeting or command focus; `GreetingAudioManager` enforces idempotent `activeSettled` completion and token-checked `playing` cleanup.
+- **Verified Microphone Release, Honest `LISTENING_FOR_COMMAND` & Cancellation-Safe Vosk Capture:** `InstrumentedOpenWakeWordDetector.isAudioReleased` + `OpenWakeWordBackgroundWakeSession.stopAndVerifyReleased()` ensure the wake `AudioRecord` is released before greeting or Vosk acquisition; `LISTENING_FOR_COMMAND` fires only after `AudioRecord.RECORDSTATE_RECORDING`; `VoskBackgroundCommandCaptureSession` wraps all setup steps (`loadModel`, delay, grammar refresh, `AudioRecord` creation) in `try/finally` to prevent `ALREADY_CAPTURING` lockouts; and unrecoverable/handoff failures surface explicit typed `CommandCaptureErrorCategory` states + diagnostic events instead of masking failures as standby.
+
+### Verification (2026-12-27)
+- **`./gradlew :app:testDebugUnitTest --console=plain`:** **`256/256` passed** across **18** suites (`0` failures, `0` errors, `0` skipped), including `WakeToVoskHandoffRegressionTest` (`23/23`), `Phase09AppSwitchingAndConversationTest` (`40/40`), `VoiceResponseAudioTest` (`40/40`), `BackgroundAssistantTest` (`38/38`), `NotificationIntelligenceTest` (`22/22`), and `Phase10PrivacyHardeningTest` (`7/7`).
+- **`./gradlew assembleDebug --console=plain`:** Succeeded (`app/build/outputs/apk/debug/app-debug.apk`, **`176,239,208` bytes**, `2026-12-27 20:30:07 UTC`).
+- **Protected Assets (Disk vs APK SHA-256):** **`17/17` EXACT MATCH** (`wakeword/jarvis.onnx`, `audio/welcome_sir.wav`, and all `15/15` files under `assets/model-en-us/`).
+- **Merged Manifest Audit:** `versionCode="14"`, `versionName="1.9.2"`, exact 5 app `<uses-permission>` entries, `JarvisNotificationListenerService` (`exported="false"`), `JarvisBackgroundAssistantService` (`exported="false"`, `microphone`), `backup_rules.xml` & `data_extraction_rules.xml` preserved.
+- **Physical Device Validation:** Hardware validation on vivo Y19s Pro / V2507 (Android 16, API 36) cannot run inside this headless container and remains pending owner on-device testing.
+
+---
+
+# J.A.R.V.I.S — Phase 10.1 Privacy Hardening, Backup Isolation & Notification Listener Manifest Audit Report
+
+**Phase:** Phase 10.1 — Privacy Hardening, Backup Isolation & Notification Listener Manifest Audit  
+**Version:** `1.9.1` (`versionCode = 13`)  
+**Package / Application ID:** `com.jarvis.assistant`  
+**Resource Namespace:** `com.example` (preserved)  
+**Target Device:** vivo Y19s Pro / vivo V2507 (Android 16, API 36)  
+**Status:** `PHASE 10.1 COMPLETE — AUTOMATED VERIFICATION PASSED — DEVICE TESTING PENDING`
+
+### Summary of Hardening Completed
+- **Dedicated Notification Database & Crash-Safe Migration:** Isolated `notification_history` into `NotificationDatabase` (`jarvis_notifications.db`, Room `version = 1`) and upgraded `JarvisDatabase` (`jarvis_local.db`) to `version = 4` with fail-closed `createMigration3To4()`. `NotificationHistoryDatabaseMigrator` opens `jarvis_local.db` strictly `OPEN_READONLY`, copies rows verbatim via `OnConflictStrategy.IGNORE`, verifies row-by-row parity and decryptability where keys exist, and commits completion markers inside `jarvis_notification_intelligence_prefs` before allowing the legacy table drop.
+- **Selective Backup & Transfer Isolation:** Kept `android:allowBackup="true"` so unrelated app data (`jarvis_local.db` commands/aliases/execution logs, voice/wake/background prefs) stays backed up. Excluded only `jarvis_notifications.db`, `-wal`, `-shm`, `-journal`, and `jarvis_notification_intelligence_prefs.xml` in `backup_rules.xml` (API ≤ 30) and `data_extraction_rules.xml` (`cloud-backup` with `disableIfNoEncryptionCapabilities="true"`, `device-transfer`, and `cross-platform-transfer platform="ios"`).
+- **Manifest Hardening:** Set `JarvisNotificationListenerService` to `android:exported="false"` while keeping `android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"` and its `NotificationListenerService` intent filter.
+
+### Verification (2026-12-27)
+- **`./gradlew :app:testDebugUnitTest --console=plain`:** **`233/233` passed** across **17** suites (`0` failures, `0` errors, `0` skipped), including `NotificationIntelligenceTest` (`22/22`) and `Phase10PrivacyHardeningTest` (`7/7` covering `m01`–`m20`, manifest, and backup XML).
+- **`./gradlew assembleDebug --console=plain`:** Succeeded (`app/build/outputs/apk/debug/app-debug.apk`, **`176,072,293` bytes**, timestamp `2026-12-27 11:37:58 UTC`).
+- **Protected Assets (Disk vs APK SHA-256):** **`17/17` EXACT MATCH**.
+- **Full Audit Report:** See `PHASE10_1_PRIVACY_HARDENING_REPORT.md` (Sections A–O).
+
+---
+
+# J.A.R.V.I.S — Phase 10 Notification Intelligence & Privacy-Aware Voice Announcements Report
+
+**Phase:** Phase 10 — Notification Intelligence & Privacy-Aware Voice Announcements (Recovery, Completion & Verification)  
+**Version:** `1.9.0` (`versionCode = 12`)  
+**Package / Application ID:** `com.jarvis.assistant`  
+**Resource Namespace:** `com.example` (preserved)  
+**Target Device:** vivo Y19s Pro / vivo V2507 (Android 16, API 36)  
+**Operating Mode:** Local First (zero cloud, zero Firebase, zero Gemini, zero `INTERNET`, zero `QUERY_ALL_PACKAGES`, zero new third-party dependencies)
+
+### Architecture & Recovery Repairs Completed
+- **System Integration & Access Status (`JarvisNotificationListenerService`, `NotificationAccessManager`, `NotificationModels`):** `JarvisNotificationListenerService` protected by signature-level `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`, bounded sequential IO executor (`Dispatchers.IO.limitedParallelism(1)`), `@Volatile connected` guard, rule-first filtering before extraction, and `appLabelOverride` avoiding synchronous `PackageManager` lookups. `NotificationAccessStatus.CHECK_UNAVAILABLE` surfaced honestly on platform exceptions.
+- **Privacy-Gated Extraction & Crypto (`NotificationPayloadExtractor`, `AndroidKeyStoreContentCrypto`):** Read-only extraction with `safeGetCharSequence` and per-element `EXTRA_MESSAGES` guards, OS redaction enforcement (`VISIBILITY_SECRET`, locked `VISIBILITY_PRIVATE`), truncation caps, and AndroidKeyStore AES-256-GCM package-scoped encryption (`setRandomizedEncryptionRequired(true)`, 128-bit GCM tag, zero plaintext fallback).
+- **Room v3 History (`JarvisDatabase`, `NotificationHistoryEntity`, `NotificationHistoryDao`, `NotificationHistoryRepository`):** Non-destructive `MIGRATION_2_3`, metadata-only default, full-table `findDuplicateByFingerprint()` dedup (late duplicates suppressed; distinct identical-text messages preserved), configurable retention + 500-row cap, startup pruning in `HomeViewModel`, and fail-closed corruption handling (any partial/total field decryption failure returns `hasStoredEncryptedContent = false`, `UNAVAILABLE`, `null` text, and purges encrypted columns on voice read).
+- **Processing, Privacy Policies & Audio Integration (`NotificationProcessingCoordinator`, `NotificationPrivacyPolicy`, `BackgroundAssistantCoordinator`, `JarvisAudioOutputCoordinator`):** Synchronized rapid grouping buffer with removal suppression, access-revocation queue clearing, playback-time lock-screen policy re-enforcement (strips queued body if policy tightens), midnight-safe quiet hours, priority-2 `NOTIFICATION_ANNOUNCEMENT` output, isolated `stopNotificationPlaybackOnly()`, and grammar integration (up to 25 allowed apps).
+- **UI & Honesty:** `NotificationIntelligenceSettingsPanel` (disclosure dialog, purge confirmation, off-main icon loading), `NotificationHistoryScreen` (decrypted/metadata/redacted states, filters, clear-all), and honest `HomeScreen` Notification Intelligence card.
+- **Known Security Hardening Follow-up:** `AndroidManifest.xml` retains `android:allowBackup="true"` with template default `backup_rules.xml`/`data_extraction_rules.xml`. Excluding notification DB/prefs from cloud backup is recommended as a follow-up hardening change because AndroidKeyStore keys are non-exportable.
+
+### Verification (2026-12-27)
+- **`./gradlew :app:testDebugUnitTest --console=plain`:** **`226/226` passed** across **16** suites (`0` failures, `0` errors, `0` skipped):
+  - `NotificationIntelligenceTest`: `22/22` (`20.597s`) — includes `t01`–`t16` plus gap-repair tests `t17`–`t22`
+  - `Phase09AppSwitchingAndConversationTest`: `40/40`
+  - `VoiceResponseAudioTest`: `40/40`
+  - `BackgroundAssistantTest`: `38/38`
+  - `WakeWordDiagnosticTest`: `20/20`
+  - `ControlEngineTest`: `11/11`
+  - `WakeWordEngineTest`: `10/10`
+  - `CommandInterpreterTest`: `9/9`
+  - `CommandDatabaseTest`: `8/8`
+  - `VoiceCommandGrammarAndNBestTest`: `8/8`
+  - `SpeechEngineTest`: `7/7`
+  - `Phase08StabilityAndValidationTest`: `6/6`
+  - `JarvisFoundationTest`: `3/3`
+  - `ExecutionHistoryDatabaseTest`: `2/2`
+  - `ExampleRobolectricTest`: `1/1`
+  - `ExampleUnitTest`: `1/1`
+- **`./gradlew assembleDebug --console=plain`:** Succeeded (`app/build/outputs/apk/debug/app-debug.apk`, **`176,323,915` bytes**, timestamp `2026-12-27 11:23:24 UTC`).
+- **Protected Assets (Disk vs APK SHA-256):** **`17/17` EXACT MATCH** (`assets/wakeword/jarvis.onnx` `415,224` bytes `C2734F180D81832D8F217184706B64CE469A243F11BB5F49DF94FA82AB9DB3D4`, `assets/audio/welcome_sir.wav` `1,072,822` bytes `D6ED072CFB0E98FE1FE12410AF24DAB8D39AA7EF158BFE14EEAA0ED90A20BEE6`, and all `15/15` files under `assets/model-en-us/`).
+- **Merged Manifest Audit:** `versionCode="12"`, `versionName="1.9.0"`, `minSdkVersion="26"`, `targetSdkVersion="37"`, exact 5 app `<uses-permission>` entries (`RECORD_AUDIO`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, `WAKE_LOCK`) + AndroidX internal `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. `JarvisNotificationListenerService` (`exported="true"`, `BIND_NOTIFICATION_LISTENER_SERVICE`) and `JarvisBackgroundAssistantService` (`exported="false"`, `microphone`). Zero prohibited permissions. Zero new third-party dependencies.
+
+### Physical-Device Validation Status (Pending)
+- Hardware validation on vivo Y19s Pro / vivo V2507 (Android 16, API 36) cannot run inside this headless container. See `PHASE10_COMPLETION_AUDIT.md` for full requirement-by-requirement matrix.
+
+---
+
+# J.A.R.V.I.S — Phase 09 Intelligent App Switching & Continuous Conversation Report
+
+**Phase:** Phase 09 — Intelligent Application Switching & Continuous Conversation Engine (building on Phase 08 Refinement v1.7.1–v1.7.2)  
+**Version:** `1.8.0` (`versionCode = 11`)  
+**Package / Application ID:** `com.jarvis.assistant`  
+**Resource Namespace:** `com.example` (preserved)  
+**Target Device:** vivo V2507 (Android 16, API 36)  
+**Operating Mode:** Local First (zero cloud, zero Firebase, zero Gemini, zero `INTERNET`, zero `QUERY_ALL_PACKAGES`)
+
+### Architecture Implemented
+- **Honest Application Switching (`AndroidInstalledAppResolver`, `AndroidApplicationLauncher`, `CommandExecutionCoordinator`, `JarvisNotificationFactory`):**
+  - Strictly uses narrow `ACTION_MAIN` + `CATEGORY_LAUNCHER` package queries (zero `QUERY_ALL_PACKAGES`) and reports granular statuses: `LAUNCH_REQUEST_DISPATCHED`, `LAUNCH_BLOCKED_OR_UNAVAILABLE`, `APP_DISABLED`, `NO_LAUNCHABLE_ACTIVITY`, `INVALID_APP_NAME`, `AMBIGUOUS_APP`, `APP_NOT_INSTALLED`, `LAUNCH_FAILED`.
+  - When Android 16 Background Activity Launch (BAL) restricts background `startActivity` from the service, `PendingAppLaunch` attaches an immutable `FLAG_IMMUTABLE` `OPEN <APP>` activity `PendingIntent` action to the persistent foreground notification.
+- **Continuous Conversation Engine (`AssistantSessionState`, `ConversationMatchers`, `BackgroundAssistantCoordinator`, `WakeAcknowledgementProvider`):**
+  - Dedicated `ConversationState` lifecycle (`SERVICE_STOPPED`, `WAKE_WORD_STANDBY`, `INITIAL_GREETING`, `CONVERSATION_ACTIVE`, `LISTENING_FOR_COMMAND`, `PROCESSING_COMMAND`, `SPEAKING_RESPONSE`, `RETURNING_TO_STANDBY`).
+  - Owner-provided `welcome_sir.wav` plays unmodified **once** per explicit `start()` session; subsequent wakes play non-repeating offline TTS acknowledgements.
+  - Multi-turn command capture executes repeated turns without requiring repeat wake word, handles local offline time queries, respects `SHOW_POWER_MENU` single-use confirmation gating, exits cleanly on exact normalized `STAND_BY` phrases (`ConversationMatchers.isStandByCommand`), and enforces cancellation-safe inactivity timeouts (`30s`, `60s` default, `90s`, `120s`, `Never`) reset only by meaningful recognized speech (never ambient noise).
+- **Phase 08 Refinement Preserved (`VoiceCommandGrammarProvider`, `SpeechCommandBridge`, `CommandsViewModel`):**
+  - Off-main `Dispatchers.IO` grammar builds, 30s installed-app cache, compact grammar fallback without truncation, N-best installed-app validation, synchronized `VoskRecognizerSession`, and isolated UI telemetry flows.
+
+### Verification (2026-12-26)
+- **`compile_applet`:** Succeeded.
+- **`./gradlew :app:testDebugUnitTest --no-daemon`:** **`204/204` passed** (`0` failures, `0` errors, `0` skipped):
+  - `Phase09AppSwitchingAndConversationTest`: `40/40` (`@Config(sdk = [36])`)
+  - `VoiceResponseAudioTest`: `40/40`
+  - `BackgroundAssistantTest`: `38/38`
+  - `WakeWordDiagnosticTest`: `20/20`
+  - `ControlEngineTest`: `11/11`
+  - `WakeWordEngineTest`: `10/10`
+  - `CommandInterpreterTest`: `9/9`
+  - `CommandDatabaseTest`: `8/8`
+  - `VoiceCommandGrammarAndNBestTest`: `8/8`
+  - `SpeechEngineTest`: `7/7`
+  - `Phase08StabilityAndValidationTest`: `6/6`
+  - `JarvisFoundationTest`: `3/3`
+  - `ExecutionHistoryDatabaseTest`: `2/2`
+  - `ExampleRobolectricTest`: `1/1`
+  - `ExampleUnitTest`: `1/1`
+- **Debug APK & Protected Assets:** `app/build/outputs/apk/debug/app-debug.apk` (`175,816,085` bytes) packages all `15/15` Vosk model files (`am/final.mdl` `75370a01...`, `graph/Gr.fst` `023c8b7e...`, `graph/HCLr.fst` `5caafba3...`), `wakeword/jarvis.onnx` (`415,224` bytes, `c2734f18...`), and `audio/welcome_sir.wav` (`1,072,822` bytes, `d6ed072c...`) with exact SHA-256 parity.
+- **Merged Manifest Audit:** `versionCode="11"`, `versionName="1.8.0"`, exact 5 declared permissions (`RECORD_AUDIO`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, `WAKE_LOCK`) + AndroidX internal `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. `JarvisBackgroundAssistantService` is `exported="false"` with `foregroundServiceType="microphone"`. Zero prohibited permissions.
+
+### Physical-Device Validation Status (Pending)
+- Hardware validation on vivo V2507 (Android 16, API 36) cannot execute inside this headless build container and remains pending owner on-device testing.
+
+---
+
 # J.A.R.V.I.S — Phase 08 Voice Response & Audio Experience Report
 
 **Phase:** Phase 08 — Voice Response & Audio Experience  

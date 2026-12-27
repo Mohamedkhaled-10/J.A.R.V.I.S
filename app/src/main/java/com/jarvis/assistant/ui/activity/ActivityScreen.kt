@@ -56,6 +56,8 @@ import java.util.Locale
 
 private val ACTIVITY_FILTER_CHIPS = listOf(
     ControlResultStatus.SUCCESS,
+    ControlResultStatus.LAUNCH_REQUEST_DISPATCHED,
+    ControlResultStatus.LAUNCH_BLOCKED_OR_UNAVAILABLE,
     ControlResultStatus.EXECUTION_FAILED,
     ControlResultStatus.SERVICE_DISABLED,
     ControlResultStatus.APP_NOT_INSTALLED,
@@ -359,10 +361,13 @@ private fun StatusFilterChip(
 private fun controlStatusColor(status: ControlResultStatus): Color {
     val extended = JarvisThemeTokens.extended
     return when (status) {
-        ControlResultStatus.SUCCESS -> extended.statusComplete
+        ControlResultStatus.SUCCESS,
+        ControlResultStatus.LAUNCH_REQUEST_DISPATCHED,
+        -> extended.statusComplete
         ControlResultStatus.CONFIRMATION_REQUIRED,
         ControlResultStatus.AMBIGUOUS_APP,
         ControlResultStatus.NEEDS_FOREGROUND_INTERACTION,
+        ControlResultStatus.LAUNCH_BLOCKED_OR_UNAVAILABLE,
         ControlResultStatus.PERMISSION_REQUIRED,
         -> extended.statusAmber
         ControlResultStatus.SERVICE_DISABLED,
@@ -370,6 +375,10 @@ private fun controlStatusColor(status: ControlResultStatus): Color {
         ControlResultStatus.COMMAND_DISABLED,
         -> extended.statusOffline
         ControlResultStatus.APP_NOT_INSTALLED,
+        ControlResultStatus.APP_DISABLED,
+        ControlResultStatus.NO_LAUNCHABLE_ACTIVITY,
+        ControlResultStatus.INVALID_APP_NAME,
+        ControlResultStatus.LAUNCH_FAILED,
         ControlResultStatus.UNSUPPORTED_API,
         ControlResultStatus.UNSUPPORTED_ACTION,
         ControlResultStatus.COMMAND_NOT_FOUND,

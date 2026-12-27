@@ -6,10 +6,22 @@ import androidx.lifecycle.viewModelScope
 import com.jarvis.assistant.background.service.JarvisServiceController
 import com.jarvis.assistant.background.session.BackgroundAssistantSettings
 import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
+import com.jarvis.assistant.background.session.ConversationTimeoutOption
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
 import com.jarvis.assistant.data.FoundationRepository
+import com.jarvis.assistant.device.apps.InstalledAppModel
+import com.jarvis.assistant.device.apps.InstalledAppResolver
 import com.jarvis.assistant.device.control.DeviceActionExecutor
+import com.jarvis.assistant.notifications.access.NotificationAccessChecker
+import com.jarvis.assistant.notifications.access.NotificationAccessSnapshot
+import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
+import com.jarvis.assistant.notifications.model.AppNotificationConfigItem
+import com.jarvis.assistant.notifications.model.AppNotificationRule
+import com.jarvis.assistant.notifications.model.LockScreenPrivacyPolicy
+import com.jarvis.assistant.notifications.model.NotificationGlobalSettings
+import com.jarvis.assistant.notifications.model.NotificationRetentionOption
+import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator
 import com.jarvis.assistant.speech.response.PlaybackPriority
@@ -19,11 +31,15 @@ import com.jarvis.assistant.speech.response.VoiceResponseTemplate
 import com.jarvis.assistant.wakeword.engine.WakeWordDetectionEngine
 import com.jarvis.assistant.wakeword.model.WakeWordEngineSnapshot
 import com.jarvis.assistant.wakeword.model.WakeWordState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsViewModel(
     private val deviceActionExecutor: DeviceActionExecutor,
@@ -34,7 +50,13 @@ class SettingsViewModel(
     private val microphonePermissionManager: MicrophonePermissionManager? = null,
     private val audioOutputCoordinator: JarvisAudioOutputCoordinator? = null,
     repository: FoundationRepository = FoundationRepository(),
+    private val notificationAccessChecker: NotificationAccessChecker? = null,
+    private val notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    private val notificationHistoryRepository: NotificationHistoryRepository? = null,
+    private val installedAppResolver: InstalledAppResolver? = null,
 ) : ViewModel() {
+
+    private val installedAppsFlow = MutableStateFlow<List<InstalledAppModel>>(emptyList())
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
@@ -54,6 +76,10 @@ class SettingsViewModel(
             voiceResponseSnapshot = audioOutputCoordinator?.snapshot?.value ?: VoiceResponseSnapshot(),
             voiceConfiguration = audioOutputCoordinator?.configuration?.value ?: VoiceConfiguration(),
             voiceAudioAvailable = audioOutputCoordinator != null,
+            notificationIntelligenceAvailable = notificationPreferencesRepository != null || notificationAccessChecker != null,
+            notificationAccessSnapshot = notificationAccessChecker?.snapshot?.value ?: NotificationAccessSnapshot(),
+            notificationGlobalSettings = notificationPreferencesRepository?.currentGlobalSettings()
+                ?: NotificationGlobalSettings(),
         ),
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -99,6 +125,87 @@ class SettingsViewModel(
                 }
             }
         }
+        notificationAccessChecker?.let { checker ->
+            viewModelScope.launch {
+                checker.snapshot.collect { snap ->
+                    _uiState.update { it.copy(notificationAccessSnapshot = snap) }
+                }
+            }
+        }
+        if (notificationPreferencesRepository != null || notificationHistoryRepository != null || installedAppResolver != null) {
+            refreshInstalledAppsCatalog()
+            val globalFlow = notificationPreferencesRepository?.globalSettings ?: flowOf(NotificationGlobalSettings())
+            val rulesFlow = notificationPreferencesRepository?.appRules ?: flowOf(emptyMap())
+            val storedPkgsFlow = notificationHistoryRepository?.observePackagesWithStoredContent() ?: flowOf(emptySet())
+            val countFlow = notificationHistoryRepository?.observeCount() ?: flowOf(0)
+            viewModelScope.launch {
+                combine(
+                    installedAppsFlow,
+                    globalFlow,
+                    rulesFlow,
+                    storedPkgsFlow,
+                    countFlow,
+                ) { apps, global, rules, storedPkgs, historyCount ->
+                    val mergedItems = buildAppNotificationItems(apps, rules, storedPkgs)
+                    Triple(global, mergedItems, historyCount)
+                }.collect { (global, mergedItems, historyCount) ->
+                    _uiState.update { state ->
+                        state.copy(
+                            notificationGlobalSettings = global,
+                            notificationAppItems = mergedItems,
+                            notificationHistoryCount = historyCount,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshInstalledAppsCatalog() {
+        val resolver = installedAppResolver ?: return
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                resolver.listLaunchableApps()
+            }
+            installedAppsFlow.value = apps
+        }
+    }
+
+    private fun buildAppNotificationItems(
+        installedApps: List<InstalledAppModel>,
+        rules: Map<String, AppNotificationRule>,
+        storedContentPackages: Set<String>,
+    ): List<AppNotificationConfigItem> {
+        val byPkg = linkedMapOf<String, AppNotificationConfigItem>()
+        installedApps.forEach { app ->
+            val pkg = app.packageName
+            if (notificationPreferencesRepository?.isSelfPackage(pkg) == true) return@forEach
+            val rule = rules[pkg] ?: AppNotificationRule(packageName = pkg, appLabel = app.label)
+            byPkg[pkg] = AppNotificationConfigItem(
+                packageName = pkg,
+                appLabel = app.label.ifBlank { pkg },
+                normalizedLabel = app.normalizedLabel,
+                rule = rule,
+                hasStoredEncryptedContent = storedContentPackages.contains(pkg),
+            )
+        }
+        rules.values.forEach { rule ->
+            val pkg = rule.packageName
+            if (notificationPreferencesRepository?.isSelfPackage(pkg) == true) return@forEach
+            if (!byPkg.containsKey(pkg)) {
+                byPkg[pkg] = AppNotificationConfigItem(
+                    packageName = pkg,
+                    appLabel = rule.appLabel.ifBlank { pkg },
+                    normalizedLabel = rule.appLabel.lowercase(),
+                    rule = rule,
+                    hasStoredEncryptedContent = storedContentPackages.contains(pkg),
+                )
+            }
+        }
+        return byPkg.values.sortedWith(
+            compareByDescending<AppNotificationConfigItem> { it.rule.processNotifications }
+                .thenBy { it.appLabel.lowercase() },
+        )
     }
 
     fun togglePermissionsExpanded() {
@@ -108,6 +215,8 @@ class SettingsViewModel(
     fun refreshControlStatus() {
         val refreshed = deviceActionExecutor.refreshCapabilities()
         wakeWordDetectionEngine?.refreshStatus()
+        val notifAccessSnap = notificationAccessChecker?.refresh() ?: _uiState.value.notificationAccessSnapshot
+        refreshInstalledAppsCatalog()
         val notifGranted = notificationPermissionChecker?.isGranted()
             ?: _uiState.value.backgroundSnapshot.notificationPermissionGranted
         val micGranted = microphonePermissionManager?.isGranted()
@@ -121,6 +230,7 @@ class SettingsViewModel(
         _uiState.update {
             it.copy(
                 capabilities = refreshed,
+                notificationAccessSnapshot = notifAccessSnap,
                 backgroundSnapshot = it.backgroundSnapshot.copy(
                     notificationPermissionGranted = notifGranted,
                     microphonePermissionGranted = micGranted,
@@ -168,6 +278,14 @@ class SettingsViewModel(
 
     fun setStopOnCriticalBattery(enabled: Boolean) {
         backgroundAssistantRepository?.setStopOnCriticalBattery(enabled)
+    }
+
+    fun setConversationTimeout(option: ConversationTimeoutOption) {
+        backgroundAssistantRepository?.setConversationTimeout(option)
+    }
+
+    fun standByBackgroundAssistant() {
+        serviceController?.requestStandBy()
     }
 
     fun stopBackgroundAssistant() {
@@ -244,6 +362,133 @@ class SettingsViewModel(
         }
     }
 
+    // Phase 10 Notification Intelligence Actions
+    fun openNotificationAccessDisclosure() {
+        _uiState.update {
+            it.copy(
+                showNotificationAccessDisclosureDialog = true,
+                notificationSettingsLaunchError = null,
+            )
+        }
+    }
+
+    fun dismissNotificationAccessDisclosure() {
+        _uiState.update { it.copy(showNotificationAccessDisclosureDialog = false) }
+    }
+
+    fun proceedToNotificationAccessSettings() {
+        val opened = notificationAccessChecker?.openNotificationListenerSettings() ?: false
+        _uiState.update {
+            it.copy(
+                showNotificationAccessDisclosureDialog = false,
+                notificationSettingsLaunchError = if (opened) null else {
+                    "Unable to open Android Notification Access Settings on this device."
+                },
+            )
+        }
+    }
+
+    fun refreshNotificationAccessStatus() {
+        val snap = notificationAccessChecker?.refresh() ?: return
+        _uiState.update { it.copy(notificationAccessSnapshot = snap) }
+        refreshInstalledAppsCatalog()
+    }
+
+    fun setNotificationMasterEnabled(enabled: Boolean) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(masterEnabled = enabled) }
+    }
+
+    fun setNotificationAutoAnnounceEnabled(enabled: Boolean) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(autoAnnounceEnabled = enabled) }
+    }
+
+    fun setNotificationGroupRapidEnabled(enabled: Boolean) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(groupRapidEnabled = enabled) }
+    }
+
+    fun setNotificationHistoryEnabled(enabled: Boolean) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(historyEnabled = enabled) }
+    }
+
+    fun selectNotificationRetention(option: NotificationRetentionOption) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(retentionOption = option) }
+        notificationHistoryRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.enforceRetentionAndCap()
+            }
+        }
+    }
+
+    fun selectNotificationLockScreenPolicy(policy: LockScreenPrivacyPolicy) {
+        notificationPreferencesRepository?.updateGlobalSettings { it.copy(lockScreenPolicy = policy) }
+    }
+
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        notificationPreferencesRepository?.updateGlobalSettings {
+            it.copy(quietHours = it.quietHours.copy(enabled = enabled).validated())
+        }
+    }
+
+    fun adjustQuietHoursStartHour(delta: Int) {
+        notificationPreferencesRepository?.updateGlobalSettings { settings ->
+            val nextHour = ((settings.quietHours.startHour + delta) % 24 + 24) % 24
+            settings.copy(quietHours = settings.quietHours.copy(startHour = nextHour).validated())
+        }
+    }
+
+    fun adjustQuietHoursEndHour(delta: Int) {
+        notificationPreferencesRepository?.updateGlobalSettings { settings ->
+            val nextHour = ((settings.quietHours.endHour + delta) % 24 + 24) % 24
+            settings.copy(quietHours = settings.quietHours.copy(endHour = nextHour).validated())
+        }
+    }
+
+    fun updateNotificationAppSearchQuery(query: String) {
+        _uiState.update { it.copy(notificationAppSearchQuery = query) }
+    }
+
+    fun updateAppNotificationRule(rule: AppNotificationRule) {
+        notificationPreferencesRepository?.setAppRule(rule)
+    }
+
+    fun requestDisableSaveContentWithStoredData(item: AppNotificationConfigItem) {
+        _uiState.update { it.copy(pendingPurgeAppItem = item) }
+    }
+
+    fun dismissPurgeAppDialog() {
+        _uiState.update { it.copy(pendingPurgeAppItem = null) }
+    }
+
+    fun confirmDisableSaveContentAndPurge() {
+        val item = _uiState.value.pendingPurgeAppItem ?: return
+        _uiState.update { it.copy(pendingPurgeAppItem = null) }
+        notificationPreferencesRepository?.setAppRule(
+            item.rule.copy(saveFullContent = false).enforceDependencies(),
+        )
+        notificationHistoryRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.purgeContentForApp(item.packageName)
+            }
+        }
+    }
+
+    fun openClearNotificationHistoryDialog() {
+        _uiState.update { it.copy(showClearNotificationHistoryDialog = true) }
+    }
+
+    fun dismissClearNotificationHistoryDialog() {
+        _uiState.update { it.copy(showClearNotificationHistoryDialog = false) }
+    }
+
+    fun confirmClearNotificationHistory() {
+        _uiState.update { it.copy(showClearNotificationHistoryDialog = false) }
+        notificationHistoryRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.clearAllHistory()
+            }
+        }
+    }
+
     companion object {
         fun factory(
             deviceActionExecutor: DeviceActionExecutor,
@@ -254,6 +499,10 @@ class SettingsViewModel(
             microphonePermissionManager: MicrophonePermissionManager? = null,
             audioOutputCoordinator: JarvisAudioOutputCoordinator? = null,
             repository: FoundationRepository = FoundationRepository(),
+            notificationAccessChecker: NotificationAccessChecker? = null,
+            notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+            notificationHistoryRepository: NotificationHistoryRepository? = null,
+            installedAppResolver: InstalledAppResolver? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -266,6 +515,10 @@ class SettingsViewModel(
                     microphonePermissionManager = microphonePermissionManager,
                     audioOutputCoordinator = audioOutputCoordinator,
                     repository = repository,
+                    notificationAccessChecker = notificationAccessChecker,
+                    notificationPreferencesRepository = notificationPreferencesRepository,
+                    notificationHistoryRepository = notificationHistoryRepository,
+                    installedAppResolver = installedAppResolver,
                 ) as T
             }
         }

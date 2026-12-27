@@ -181,12 +181,12 @@
     <string name="settings_font_label">Typography</string>
     <string name="settings_font_value">Orbitron / Space Grotesk / JetBrains Mono</string>
     <string name="settings_permissions_summary">RECORD_AUDIO • POST_NOTIFICATIONS • FGS Microphone • PARTIAL_WAKE_LOCK</string>
-    <string name="settings_permissions_note">Declares RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, POST_NOTIFICATIONS (Android 13+), and WAKE_LOCK strictly for local offline wake word and Vosk command capture, plus the privacy-hardened AccessibilityService and narrow ACTION_MAIN / CATEGORY_LAUNCHER package queries. No INTERNET, BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW, QUERY_ALL_PACKAGES, or Device Admin permissions are declared.</string>
-    <string name="settings_about_title">J.A.R.V.I.S — v1.7.0 (Phase 08 Voice Response &amp; Audio)</string>
-    <string name="settings_about_body">Native Kotlin &amp; Jetpack Compose local-first assistant with Room SQLite v2, Command Intelligence Engine, Android Control Engine, offline Vosk English speech recognition, verified custom jarvis.onnx openWakeWord pipeline, an explicit user-started microphone Foreground Service, owner-provided greeting clip support, and strictly offline English (US) Android TextToSpeech responses.</string>
+    <string name="settings_permissions_note">Declares RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, POST_NOTIFICATIONS (Android 13+), and WAKE_LOCK strictly for local offline wake word and Vosk command capture, plus the privacy-hardened AccessibilityService, opt-in NotificationListenerService (service binding only), and narrow ACTION_MAIN / CATEGORY_LAUNCHER package queries. No INTERNET, BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW, QUERY_ALL_PACKAGES, READ_CONTACTS, READ_CALL_LOG, READ_SMS, or Device Admin permissions are declared.</string>
+    <string name="settings_about_title">J.A.R.V.I.S — v1.9.2 (Wake-to-Vosk Handoff Repair)</string>
+    <string name="settings_about_body">Native Kotlin &amp; Jetpack Compose local-first assistant with Room SQLite v4 (plus isolated backup-excluded NotificationDatabase v1), AES-256-GCM AndroidKeyStore notification body protection, privacy-aware Notification Intelligence, Command Intelligence Engine, honest Android app switching, offline Vosk English speech recognition, verified custom jarvis.onnx openWakeWord pipeline, service-owned continuous conversation engine, owner-provided greeting clip (once per session), and strictly offline English (US) Android TextToSpeech responses.</string>
     <string name="settings_phase_badge">ROADMAP</string>
     <string name="settings_not_declared">NOT DECLARED</string>
-    <string name="settings_next_phase_note">Original owner-provided welcome_sir.wav (44.1 kHz stereo, 16-bit PCM WAV, 6.08 s) is bundled unmodified in app/src/main/assets/audio/. Local TTS never replaces the original greeting clip. Phase 09 remains deferred until explicitly authorized.</string>
+    <string name="settings_next_phase_note">Original owner-provided welcome_sir.wav (44.1 kHz stereo, 16-bit PCM WAV, 6.08 s) is bundled unmodified in app/src/main/assets/audio/ and plays once per active service session. Subsequent wakes use offline TTS acknowledgements.</string>
     <string name="settings_control_refresh">Refresh Status</string>
     <string name="settings_control_review_consent">Review Consent &amp; Open Settings</string>
     <string name="settings_control_limitations">Known limitations: microphone foreground service must be started while J.A.R.V.I.S is visible; background app launches may require foreground interaction on Android 16; screen-off detection and acoustic greeting/TTS validation require vivo V2507 hardware testing.</string>
@@ -231,4 +231,32 @@
     <string name="voice_audio_stop_playback">Stop Playback</string>
     <string name="voice_audio_refresh">Refresh Audio Status</string>
     <string name="voice_audio_privacy_note">Local audio only: greeting playback uses only the owner-provided welcome_sir.wav unmodified (never affected by TTS rate or pitch). Spoken responses use strictly installed offline English (US) Android TextToSpeech voices — zero cloud TTS, zero voice cloning, zero INTERNET permission.</string>
+
+    <!-- Phase 09 Continuous Conversation Engine -->
+    <string name="bg_standby_button">STAND BY</string>
+    <string name="conversation_section_title">CONTINUOUS CONVERSATION</string>
+    <string name="conversation_timeout_label">Inactivity Timeout (ambient noise does not reset timer)</string>
+    <string name="conversation_standby_hint">Returns to wake-word standby while keeping the background assistant running. Say \"stand by\", \"standby\", \"go to standby\", or \"wait for wake word\".</string>
+
+    <!-- Phase 10 Notification Intelligence & Privacy-Aware Voice Announcements -->
+    <string name="notification_listener_service_label">J.A.R.V.I.S Notification Intelligence</string>
+    <string name="notif_section_title">NOTIFICATION INTELLIGENCE</string>
+    <string name="notif_home_card_title">NOTIFICATION INTELLIGENCE</string>
+    <string name="notif_history_screen_title">NOTIFICATION HISTORY</string>
+    <string name="notif_history_screen_subtitle">LOCAL ROOM + AES-GCM VAULT</string>
+    <string name="notif_open_history_button">Open Notification History</string>
+    <string name="notif_clear_history_button">Clear History</string>
+    <string name="notif_grant_access_button">Grant Notification Access</string>
+    <string name="notif_open_access_settings_button">Notification Access Settings</string>
+    <string name="notif_disclosure_title">NOTIFICATION ACCESS DISCLOSURE</string>
+    <string name="notif_disclosure_body">JARVIS can observe Android notifications strictly locally so it can announce permitted alerts and save optional encrypted history.\n\n• All installed apps default to OFF — you choose every allowed app individually.\n• No notification data is ever uploaded or sent to any cloud or third party.\n• Saved notification bodies are encrypted on-device with Android Keystore AES-256-GCM.\n• JARVIS never taps, dismisses, or replies to notifications and never reads contacts or call logs.</string>
+    <string name="notif_disclosure_accept">Open Notification Access</string>
+    <string name="notif_disclosure_cancel">Not Now</string>
+    <string name="notif_purge_app_title">Purge Stored Content?</string>
+    <string name="notif_purge_app_body">Disabling full-content storage for %1$s will immediately delete all saved encrypted notification text and destroy its AndroidKeyStore encryption key. Metadata entries remain until retention expiry or manual clear.</string>
+    <string name="notif_purge_confirm">Disable &amp; Purge</string>
+    <string name="notif_clear_all_title">Clear All Notification History?</string>
+    <string name="notif_clear_all_body">This permanently deletes every saved notification record and destroys all notification AndroidKeyStore encryption keys. Your commands, aliases, and execution logs are preserved.</string>
+    <string name="notif_clear_all_confirm">Clear All</string>
+    <string name="notif_privacy_footer">Strict local privacy: Android notifications are inspected only for apps you explicitly allow (all OFF by default). No contacts, call logs, SMS, RemoteViews scraping, Accessibility screen reading, or network transmission.</string>
 </resources>

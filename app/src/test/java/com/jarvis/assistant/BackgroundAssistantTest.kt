@@ -162,6 +162,7 @@ class BackgroundAssistantTest {
         confirmationTimeoutMs = confirmationTimeoutMs,
         wakeDebounceMs = 2_000L,
         wakeThreshold = 0.50f,
+        continuousConversationEnabled = false,
     )
 
     private fun awaitCondition(timeoutMs: Long = 2_000L, predicate: () -> Boolean) {

@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -264,6 +266,9 @@ class GreetingAudioManager(
     private var activeCompletion: CompletableDeferred<GreetingPlaybackResult>? = null
 
     @Volatile
+    private var activeSettled: AtomicBoolean? = null
+
+    @Volatile
     private var lastInfo: GreetingAssetInfo = GreetingAssetInfo()
 
     fun isPlaying(): Boolean = playing.get()
@@ -353,7 +358,9 @@ class GreetingAudioManager(
         val wavInfo = wavResult.getOrThrow()
 
         val deferred = CompletableDeferred<GreetingPlaybackResult>()
+        val settled = AtomicBoolean(false)
         activeCompletion = deferred
+        activeSettled = settled
         val handle = playerFactory()
         activePlayer = handle
 
@@ -372,39 +379,54 @@ class GreetingAudioManager(
                 sizeBytes = bytes.size.toLong(),
                 durationMs = actualDuration,
             )
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("Greeting playback cancelled before start.")
+            }
             onEvent(VoiceResponseEvent.GreetingStarted(AppConstants.GREETING_ASSET_FILE_NAME))
             handle.start(
                 onCompleted = {
-                    onEvent(VoiceResponseEvent.GreetingCompleted(actualDuration))
+                    if (settled.compareAndSet(false, true)) {
+                        onEvent(VoiceResponseEvent.GreetingCompleted(actualDuration))
+                    }
                     deferred.complete(GreetingPlaybackResult.Completed(actualDuration))
                 },
                 onError = { err ->
                     lastInfo = lastInfo.copy(status = GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, errorDetail = err)
-                    onEvent(VoiceResponseEvent.GreetingFailed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, err))
+                    if (settled.compareAndSet(false, true)) {
+                        onEvent(VoiceResponseEvent.GreetingFailed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, err))
+                    }
                     deferred.complete(GreetingPlaybackResult.Failed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, err))
                 },
             )
             deferred.await()
         } catch (_: CancellationException) {
-            onEvent(VoiceResponseEvent.GreetingCancelled)
+            if (settled.compareAndSet(false, true)) {
+                onEvent(VoiceResponseEvent.GreetingCancelled)
+            }
             GreetingPlaybackResult.Cancelled
         } catch (t: Throwable) {
             val msg = "Greeting playback error: ${t.message ?: t.javaClass.simpleName}"
             lastInfo = lastInfo.copy(status = GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, errorDetail = msg)
-            onEvent(VoiceResponseEvent.GreetingFailed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, msg))
+            if (settled.compareAndSet(false, true)) {
+                onEvent(VoiceResponseEvent.GreetingFailed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, msg))
+            }
             GreetingPlaybackResult.Failed(GreetingAssetStatus.WELCOME_PLAYBACK_ERROR, msg)
         } finally {
             stopAndReleaseInternal(handle)
             if (activeCompletion === deferred) {
                 activeCompletion = null
+                playing.set(false)
             }
-            playing.set(false)
+            if (activeSettled === settled) {
+                activeSettled = null
+            }
         }
     }
 
     fun cancelPlayback() {
         val handle = activePlayer
         val deferred = activeCompletion
+        val settled = activeSettled
         if (handle != null) {
             try {
                 handle.stop()
@@ -413,7 +435,9 @@ class GreetingAudioManager(
             }
         }
         if (deferred != null && !deferred.isCompleted) {
-            onEvent(VoiceResponseEvent.GreetingCancelled)
+            if (settled == null || settled.compareAndSet(false, true)) {
+                onEvent(VoiceResponseEvent.GreetingCancelled)
+            }
             deferred.complete(GreetingPlaybackResult.Cancelled)
         }
         release()
@@ -422,6 +446,8 @@ class GreetingAudioManager(
     fun release() {
         val handle = activePlayer
         activePlayer = null
+        activeCompletion = null
+        activeSettled = null
         if (handle != null) {
             stopAndReleaseInternal(handle)
         }

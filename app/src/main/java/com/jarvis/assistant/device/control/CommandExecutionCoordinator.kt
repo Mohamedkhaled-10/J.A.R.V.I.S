@@ -302,6 +302,15 @@ class CommandExecutionCoordinator(
         ) {
             is AppResolutionResult.Resolved -> {
                 val launchOutcome = deviceExecutor.launchApp(resolved.app)
+                val pendingLaunch = if (launchOutcome.requiresUserTapFallback) {
+                    PendingAppLaunch(
+                        packageName = launchOutcome.targetPackageName ?: resolved.app.packageName,
+                        label = launchOutcome.targetLabel ?: resolved.app.label,
+                        createdAtMs = timestamp,
+                    )
+                } else {
+                    null
+                }
                 ControlResult(
                     commandId = commandId,
                     intentId = intentId,
@@ -312,6 +321,7 @@ class CommandExecutionCoordinator(
                     status = launchOutcome.status,
                     explanation = launchOutcome.message,
                     source = source,
+                    pendingAppLaunch = pendingLaunch,
                 )
             }
 
@@ -336,7 +346,43 @@ class CommandExecutionCoordinator(
                 originalInput = originalInput,
                 timestamp = timestamp,
                 status = ControlResultStatus.APP_NOT_INSTALLED,
-                explanation = "Application \"${resolved.query}\" is not installed or has no launchable activity.",
+                explanation = "Application \"${resolved.query}\" is not installed.",
+                source = source,
+            )
+
+            is AppResolutionResult.Disabled -> ControlResult(
+                commandId = commandId,
+                intentId = intentId,
+                displayName = displayName,
+                actionType = CommandActionType.OPEN_APP,
+                originalInput = originalInput,
+                timestamp = timestamp,
+                status = ControlResultStatus.APP_DISABLED,
+                explanation = "Application \"${resolved.app.label}\" is currently disabled on this device.",
+                source = source,
+            )
+
+            is AppResolutionResult.NoLaunchableActivity -> ControlResult(
+                commandId = commandId,
+                intentId = intentId,
+                displayName = displayName,
+                actionType = CommandActionType.OPEN_APP,
+                originalInput = originalInput,
+                timestamp = timestamp,
+                status = ControlResultStatus.NO_LAUNCHABLE_ACTIVITY,
+                explanation = "Application \"${resolved.label}\" (${resolved.packageName}) has no launchable activity.",
+                source = source,
+            )
+
+            is AppResolutionResult.InvalidAppName -> ControlResult(
+                commandId = commandId,
+                intentId = intentId,
+                displayName = displayName,
+                actionType = CommandActionType.OPEN_APP,
+                originalInput = originalInput,
+                timestamp = timestamp,
+                status = ControlResultStatus.INVALID_APP_NAME,
+                explanation = resolved.reason,
                 source = source,
             )
 
@@ -347,7 +393,7 @@ class CommandExecutionCoordinator(
                 actionType = CommandActionType.OPEN_APP,
                 originalInput = originalInput,
                 timestamp = timestamp,
-                status = ControlResultStatus.APP_NOT_INSTALLED,
+                status = ControlResultStatus.INVALID_APP_NAME,
                 explanation = "Invalid target package identifier: \"${resolved.packageName}\".",
                 source = source,
             )

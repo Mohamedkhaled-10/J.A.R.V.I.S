@@ -24,20 +24,26 @@ class CommandInterpreter(
     private val intentResolver: IntentResolver = IntentResolver(),
 ) {
 
+    suspend fun loadCommandsSnapshot(): List<CommandItem> {
+        val repository = commandRepository ?: return emptyList()
+        return repository.observeCommands().first()
+    }
+
     /**
      * Interprets [rawInput] against the live Room database.
      * Wraps unexpected repository errors into a safe [InterpretationResult.NoMatch].
      */
     suspend fun interpretFromDatabase(rawInput: String): InterpretationResult {
-        val repository = commandRepository
-            ?: return InterpretationResult.NoMatch(
+        if (commandRepository == null) {
+            return InterpretationResult.NoMatch(
                 originalInput = rawInput,
                 normalizedInput = normalizer.normalize(rawInput).refined,
                 explanation = "Command repository is not connected.",
             )
+        }
 
         return try {
-            val commands = repository.observeCommands().first()
+            val commands = loadCommandsSnapshot()
             interpret(rawInput = rawInput, commands = commands)
         } catch (e: Exception) {
             InterpretationResult.NoMatch(
