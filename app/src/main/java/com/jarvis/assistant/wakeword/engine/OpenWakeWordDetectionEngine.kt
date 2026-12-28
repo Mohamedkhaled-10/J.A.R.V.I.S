@@ -96,6 +96,7 @@ class OpenWakeWordDetectionEngine(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val responseHandler: WakeWordResponseHandler? = null,
     private val diagnosticTracker: WakeWordDiagnosticTracker = WakeWordDiagnosticTracker(clockMs = clockMs),
+    private val listeningAllowedChecker: (() -> Pair<Boolean, String?>)? = null,
 ) : WakeWordDetectionEngine {
 
     private val initialConfig = settingsRepository.loadConfiguration()
@@ -334,6 +335,22 @@ class OpenWakeWordDetectionEngine(
     }
 
     override fun startListening(): Boolean {
+        val gate = listeningAllowedChecker?.invoke()
+        if (gate != null && !gate.first) {
+            val msg = gate.second ?: "Wake word listening is blocked by active usage mode."
+            _snapshot.update {
+                it.copy(
+                    state = WakeWordState.ERROR,
+                    isMicOwnedByWakeWord = false,
+                    lastError = WakeWordError(
+                        code = WakeWordErrorCode.AUDIO_IN_USE,
+                        message = msg,
+                    ),
+                )
+            }
+            return false
+        }
+
         val current = _snapshot.value
         if (current.state == WakeWordState.LISTENING_FOREGROUND ||
             current.state == WakeWordState.STARTING ||

@@ -16,9 +16,9 @@ android {
     applicationId = "com.jarvis.assistant"
     minSdk = 26
     targetSdk = 37
-    // Phase 09/10 Regression Fix: Critical Wake-to-Vosk Handoff Repair & Diagnostics
-    versionCode = 14
-    versionName = "1.9.2"
+    // Phase 11.1: Stability & Privacy Refinement
+    versionCode = 16
+    versionName = "2.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

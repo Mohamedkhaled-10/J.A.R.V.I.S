@@ -1,5 +1,6 @@
 package com.jarvis.assistant.speech.engine
 
+import com.jarvis.assistant.companion.voice.CompanionVoiceCommandMatchers
 import com.jarvis.assistant.device.apps.InstalledAppModel
 import com.jarvis.assistant.device.apps.InstalledAppResolver
 import com.jarvis.assistant.domain.interpreter.TextNormalizer
@@ -96,6 +97,7 @@ class VoiceCommandGrammarProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val appCatalogCacheTtlMs: Long = DEFAULT_APP_CATALOG_CACHE_TTL_MS,
     private val notificationPreferencesRepository: NotificationPreferencesRepository? = null,
+    private val companionCommandsEnabled: Boolean = false,
 ) {
     private val refreshMutex = Mutex()
 
@@ -245,6 +247,11 @@ class VoiceCommandGrammarProvider(
             if (notificationPreferencesRepository != null) {
                 for (notifPhrase in NotificationCommandMatchers.STATIC_GRAMMAR_PHRASES) {
                     sanitizeGrammarPhrase(notifPhrase)?.let { commandPhrases.add(it) }
+                }
+            }
+            if (companionCommandsEnabled) {
+                for (companionPhrase in CompanionVoiceCommandMatchers.STATIC_GRAMMAR_PHRASES) {
+                    sanitizeGrammarPhrase(companionPhrase)?.let { commandPhrases.add(it) }
                 }
             }
         }

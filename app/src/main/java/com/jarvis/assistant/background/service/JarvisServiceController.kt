@@ -10,6 +10,7 @@ import com.jarvis.assistant.background.lifecycle.ServiceLifecycleManager
 import com.jarvis.assistant.background.session.AssistantServiceState
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 
 /**
@@ -39,6 +40,7 @@ class JarvisServiceController(
     private val serviceStopper: (Intent) -> Unit = { intent ->
         context.applicationContext.startService(intent)
     },
+    private val usageModeManager: AssistantUsageModeManager? = null,
 ) {
     private val appContext = context.applicationContext
 
@@ -67,6 +69,13 @@ class JarvisServiceController(
                 )
             }
             return ServiceStartResult.Rejected(msg, requiresNotificationPermission = true)
+        }
+
+        val modeGate = usageModeManager?.canStartBackgroundListening()
+        if (modeGate != null && !modeGate.first) {
+            val msg = modeGate.second ?: "Current usage mode does not allow background listening."
+            repository.updateSnapshot { it.copy(lastErrorMessage = msg) }
+            return ServiceStartResult.Rejected(msg)
         }
 
         val intent = Intent(appContext, JarvisBackgroundAssistantService::class.java).apply {

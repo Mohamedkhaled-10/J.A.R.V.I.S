@@ -19,18 +19,29 @@ import com.jarvis.assistant.device.control.CommandExecutionCoordinator
 import com.jarvis.assistant.device.control.DeviceActionExecutor
 import com.jarvis.assistant.domain.interpreter.CommandInterpreter
 import com.jarvis.assistant.domain.repository.CommandRepository
+import com.jarvis.assistant.companion.audio.AudioRouteMonitor
+import com.jarvis.assistant.companion.media.MediaSessionControlManager
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
 import com.jarvis.assistant.notifications.access.NotificationAccessChecker
 import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
 import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
+import com.jarvis.assistant.speech.farfield.FarFieldBenchmarkEngine
+import com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository
+import com.jarvis.assistant.speech.farfield.SwitchableSpeechModelManager
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator
 import com.jarvis.assistant.ui.activity.ActivityScreen
 import com.jarvis.assistant.ui.commands.CommandsScreen
 import com.jarvis.assistant.ui.home.HomeScreen
+import com.jarvis.assistant.ui.lab.VoiceAccuracyLabScreen
 import com.jarvis.assistant.ui.notifications.NotificationHistoryScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
+import com.jarvis.assistant.weather.MorningBriefingScheduler
+import com.jarvis.assistant.weather.WeatherRepository
+import kotlinx.coroutines.flow.StateFlow
 
 const val ROUTE_NOTIFICATION_HISTORY = "notification_history"
+const val ROUTE_VOICE_ACCURACY_LAB = "voice_accuracy_lab"
 
 @Composable
 fun JarvisNavHost(
@@ -54,9 +65,23 @@ fun JarvisNavHost(
     notificationPreferencesRepository: NotificationPreferencesRepository? = null,
     notificationHistoryRepository: NotificationHistoryRepository? = null,
     installedAppResolver: InstalledAppResolver? = null,
+    usageModeManager: AssistantUsageModeManager? = null,
+    audioRouteMonitor: AudioRouteMonitor? = null,
+    weatherRepository: WeatherRepository? = null,
+    morningBriefingScheduler: MorningBriefingScheduler? = null,
+    mediaSessionControlManager: MediaSessionControlManager? = null,
+    farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+    switchableSpeechModelManager: SwitchableSpeechModelManager<*>? = null,
+    farFieldBenchmarkEngine: FarFieldBenchmarkEngine? = null,
+    morningBriefingOpenTrigger: StateFlow<Int>? = null,
 ) {
     val openNotificationHistory: () -> Unit = {
         navController.navigate(ROUTE_NOTIFICATION_HISTORY) {
+            launchSingleTop = true
+        }
+    }
+    val openVoiceAccuracyLab: () -> Unit = {
+        navController.navigate(ROUTE_VOICE_ACCURACY_LAB) {
             launchSingleTop = true
         }
     }
@@ -96,6 +121,13 @@ fun JarvisNavHost(
                 notificationPreferencesRepository = notificationPreferencesRepository,
                 notificationHistoryRepository = notificationHistoryRepository,
                 onOpenNotificationHistory = openNotificationHistory,
+                usageModeManager = usageModeManager,
+                audioRouteMonitor = audioRouteMonitor,
+                weatherRepository = weatherRepository,
+                mediaSessionControlManager = mediaSessionControlManager,
+                farFieldSettingsRepository = farFieldSettingsRepository,
+                morningBriefingOpenTrigger = morningBriefingOpenTrigger,
+                onOpenVoiceAccuracyLab = openVoiceAccuracyLab,
             )
         }
         composable(JarvisDestination.COMMANDS.route) {
@@ -127,6 +159,14 @@ fun JarvisNavHost(
                 notificationHistoryRepository = notificationHistoryRepository,
                 installedAppResolver = installedAppResolver,
                 onOpenNotificationHistory = openNotificationHistory,
+                usageModeManager = usageModeManager,
+                audioRouteMonitor = audioRouteMonitor,
+                weatherRepository = weatherRepository,
+                morningBriefingScheduler = morningBriefingScheduler,
+                mediaSessionControlManager = mediaSessionControlManager,
+                farFieldSettingsRepository = farFieldSettingsRepository,
+                switchableSpeechModelManager = switchableSpeechModelManager,
+                onOpenVoiceAccuracyLab = openVoiceAccuracyLab,
             )
         }
         composable(ROUTE_NOTIFICATION_HISTORY) {
@@ -135,6 +175,22 @@ fun JarvisNavHost(
                 historyRepository = notificationHistoryRepository,
                 preferencesRepository = notificationPreferencesRepository,
                 accessChecker = notificationAccessChecker,
+            )
+        }
+        composable(ROUTE_VOICE_ACCURACY_LAB) {
+            val labBenchmark = farFieldBenchmarkEngine ?: androidx.compose.runtime.remember(commandInterpreter) {
+                FarFieldBenchmarkEngine(
+                    com.jarvis.assistant.speech.integration.SpeechCommandBridge(commandInterpreter),
+                )
+            }
+            VoiceAccuracyLabScreen(
+                onBack = { navController.popBackStack() },
+                speechRecognitionEngine = speechRecognitionEngine,
+                farFieldBenchmarkEngine = labBenchmark,
+                farFieldSettingsRepository = farFieldSettingsRepository,
+                audioRouteMonitor = audioRouteMonitor,
+                commandRepository = commandRepository,
+                usageModeManager = usageModeManager,
             )
         }
     }

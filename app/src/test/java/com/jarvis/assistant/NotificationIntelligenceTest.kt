@@ -1354,12 +1354,13 @@ class NotificationIntelligenceTest {
         val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
         assertFalse(requested.contains(Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE))
-        assertFalse(requested.contains("android.permission.INTERNET"))
         assertFalse(requested.contains("android.permission.QUERY_ALL_PACKAGES"))
         assertFalse(requested.contains("android.permission.READ_SMS"))
         assertFalse(requested.contains("android.permission.READ_CALL_LOG"))
         assertFalse(requested.contains("android.permission.READ_CONTACTS"))
         assertFalse(requested.contains("android.permission.SYSTEM_ALERT_WINDOW"))
+        assertFalse(requested.contains("android.permission.ACCESS_FINE_LOCATION"))
+        assertFalse(requested.contains("android.permission.MEDIA_CONTENT_CONTROL"))
     }
 
     @Test

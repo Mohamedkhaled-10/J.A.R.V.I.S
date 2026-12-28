@@ -55,13 +55,19 @@ import androidx.core.app.ActivityCompat
 import com.jarvis.assistant.background.service.JarvisServiceController
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.companion.audio.AudioRouteMonitor
+import com.jarvis.assistant.companion.media.MediaSessionControlManager
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
+import com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
+import com.jarvis.assistant.weather.WeatherRepository
 import com.jarvis.assistant.domain.model.SubsystemStatusItem
 import com.jarvis.assistant.navigation.JarvisDestination
 import com.jarvis.assistant.notifications.access.NotificationAccessChecker
 import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
 import com.jarvis.assistant.notifications.model.NotificationAccessStatus
 import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun HomeScreen(
@@ -81,6 +87,13 @@ fun HomeScreen(
     notificationPreferencesRepository: NotificationPreferencesRepository? = null,
     notificationHistoryRepository: NotificationHistoryRepository? = null,
     onOpenNotificationHistory: () -> Unit = {},
+    usageModeManager: AssistantUsageModeManager? = null,
+    audioRouteMonitor: AudioRouteMonitor? = null,
+    weatherRepository: WeatherRepository? = null,
+    mediaSessionControlManager: MediaSessionControlManager? = null,
+    farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+    morningBriefingOpenTrigger: StateFlow<Int>? = null,
+    onOpenVoiceAccuracyLab: () -> Unit = {},
     viewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.factory(
             foundationRepository = foundationRepository,
@@ -96,6 +109,12 @@ fun HomeScreen(
             notificationAccessChecker = notificationAccessChecker,
             notificationPreferencesRepository = notificationPreferencesRepository,
             notificationHistoryRepository = notificationHistoryRepository,
+            usageModeManager = usageModeManager,
+            audioRouteMonitor = audioRouteMonitor,
+            weatherRepository = weatherRepository,
+            mediaSessionControlManager = mediaSessionControlManager,
+            farFieldSettingsRepository = farFieldSettingsRepository,
+            morningBriefingOpenTrigger = morningBriefingOpenTrigger,
         ),
     ),
 ) {
@@ -271,6 +290,28 @@ fun HomeScreen(
                     onStandByClicked = viewModel::onStandByClicked,
                     onOpenNotificationSettings = viewModel::openNotificationSettings,
                 )
+            }
+
+            // Phase 11 Daily Companion Modes, Open-Meteo Briefing & Media Bar
+            if (uiState.companion.available) {
+                item {
+                    CompanionHomePanel(
+                        companion = uiState.companion,
+                        serviceActive = uiState.backgroundSnapshot.serviceState.isActive,
+                        onSelectMode = viewModel::selectUsageMode,
+                        onToggleDiscreetPause = viewModel::toggleDiscreetPause,
+                        onRefreshWeather = viewModel::refreshWeather,
+                        onRefreshMedia = viewModel::refreshMediaAndRoute,
+                        onMediaPlay = viewModel::mediaPlay,
+                        onMediaPause = viewModel::mediaPause,
+                        onMediaPrevious = viewModel::mediaPrevious,
+                        onMediaNext = viewModel::mediaNext,
+                        onMediaVolumeDown = viewModel::mediaVolumeDown,
+                        onMediaVolumeUp = viewModel::mediaVolumeUp,
+                        onOpenSettings = { onNavigate(JarvisDestination.SETTINGS) },
+                        onOpenVoiceAccuracyLab = onOpenVoiceAccuracyLab,
+                    )
+                }
             }
 
             // Subsystem status 2x2 matrix

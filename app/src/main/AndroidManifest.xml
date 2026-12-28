@@ -4,6 +4,9 @@
     <!-- Local speech recognition & wake word detection (zero network streaming). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Phase 11 strictly isolated optional Open-Meteo weather queries (zero audio, transcripts, or notification data). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Phase 07 explicit user-started microphone Foreground Service (local-only). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -76,6 +79,12 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Phase 11 optional inexact morning briefing reminder job (zero exact alarms, zero microphone startup). -->
+        <service
+            android:name="com.jarvis.assistant.weather.MorningReminderJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
 </manifest>

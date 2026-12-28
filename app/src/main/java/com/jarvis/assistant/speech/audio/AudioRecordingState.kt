@@ -1,5 +1,8 @@
 package com.jarvis.assistant.speech.audio
 
+import com.jarvis.assistant.speech.farfield.AudioCaptureTelemetry
+import com.jarvis.assistant.speech.farfield.CaptureStartupError
+
 enum class AudioRecordingState {
     IDLE,
     STARTING,
@@ -18,4 +21,6 @@ data class AudioCaptureSnapshot(
     val audioLevel: Float = 0f,
     val activeAudioSource: Int? = null,
     val silenceWarning: Boolean = false,
+    val telemetry: AudioCaptureTelemetry = AudioCaptureTelemetry(),
+    val lastCaptureStartupError: CaptureStartupError? = null,
 )

@@ -4,6 +4,10 @@ import com.jarvis.assistant.background.audio.BackgroundAudioOwnershipController
 import com.jarvis.assistant.background.power.PartialWakeLockController
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
+import com.jarvis.assistant.companion.mode.SpeechOutputCategory
+import com.jarvis.assistant.companion.voice.CompanionVoiceCommandHandler
+import com.jarvis.assistant.companion.voice.CompanionVoiceCommandMatchers
 import com.jarvis.assistant.device.control.CommandExecutionCoordinator
 import com.jarvis.assistant.device.control.ControlResult
 import com.jarvis.assistant.device.control.ControlResultStatus
@@ -84,6 +88,8 @@ class BackgroundAssistantCoordinator(
     private val timeoutOverrideMs: Long? = null,
     private val notificationProcessingCoordinator: NotificationProcessingCoordinator? = null,
     private val notificationVoiceQueryHandler: NotificationVoiceQueryHandler? = null,
+    private val usageModeManager: AssistantUsageModeManager? = null,
+    private val companionVoiceCommandHandler: CompanionVoiceCommandHandler? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val sessionMutex = Mutex()
@@ -497,7 +503,13 @@ class BackgroundAssistantCoordinator(
             while (current != null && canContinueDrain() && currentCoroutineContext().isActive) {
                 val item = current
                 val output = audioOutputCoordinator
-                if (output != null && output.configuration.value.spokenResponsesEnabled && ownershipController.isReleased()) {
+                val modeAllowsNotificationSpeech =
+                    usageModeManager?.canSpeak(SpeechOutputCategory.NOTIFICATION_ANNOUNCEMENT) ?: true
+                if (output != null &&
+                    output.configuration.value.spokenResponsesEnabled &&
+                    modeAllowsNotificationSpeech &&
+                    ownershipController.isReleased()
+                ) {
                     mutateState {
                         it.copy(
                             serviceState = AssistantServiceState.VOICE_RESPONSE_ACTIVE,
@@ -691,25 +703,34 @@ class BackgroundAssistantCoordinator(
         val output = audioOutputCoordinator
         if (output != null) {
             if (isFirstWakeOfSession) {
-                mutateState {
-                    it.copy(
-                        serviceState = AssistantServiceState.PLAYING_GREETING,
-                        conversationState = ConversationState.INITIAL_GREETING,
-                        hasPlayedInitialGreeting = true,
-                        micOwnership = ownershipController.currentState(),
-                        wakeWordStateLabel = "PAUSED (GREETING)",
-                        speechEngineStateLabel = "WAITING FOR GREETING",
-                        currentModeLabel = "GREETING",
-                        notificationText = "Jarvis detected — playing greeting",
-                        voiceResponseStateLabel = "PLAYING GREETING",
+                val modeAllowsGreeting = usageModeManager?.canSpeak(SpeechOutputCategory.GREETING) ?: true
+                if (!modeAllowsGreeting) {
+                    mutateState {
+                        it.copy(
+                            hasPlayedInitialGreeting = true,
+                            voiceResponseStateLabel = "IDLE",
+                        )
+                    }
+                } else {
+                    mutateState {
+                        it.copy(
+                            serviceState = AssistantServiceState.PLAYING_GREETING,
+                            conversationState = ConversationState.INITIAL_GREETING,
+                            hasPlayedInitialGreeting = true,
+                            micOwnership = ownershipController.currentState(),
+                            wakeWordStateLabel = "PAUSED (GREETING)",
+                            speechEngineStateLabel = "WAITING FOR GREETING",
+                            currentModeLabel = "GREETING",
+                            notificationText = "Jarvis detected — playing greeting",
+                            voiceResponseStateLabel = "PLAYING GREETING",
+                        )
+                    }
+                    recordHandoffEvent(
+                        sessionGen = sessionGen,
+                        convGen = convGen,
+                        eventType = HandoffDiagnosticEventType.GREETING_STARTED,
                     )
-                }
-                recordHandoffEvent(
-                    sessionGen = sessionGen,
-                    convGen = convGen,
-                    eventType = HandoffDiagnosticEventType.GREETING_STARTED,
-                )
-                when (val greetResult = output.playOriginalGreeting(PlaybackPriority.GREETING)) {
+                    when (val greetResult = output.playOriginalGreeting(PlaybackPriority.GREETING)) {
                     is GreetingPlaybackResult.Completed -> {
                         mutateState {
                             it.copy(
@@ -756,7 +777,8 @@ class BackgroundAssistantCoordinator(
                         )
                     }
                 }
-            } else {
+                }
+            } else if (usageModeManager?.canSpeak(SpeechOutputCategory.WAKE_ACKNOWLEDGEMENT) != false) {
                 val ackPhrase = wakeAcknowledgementProvider.next()
                 mutateState {
                     it.copy(
@@ -1154,6 +1176,58 @@ class BackgroundAssistantCoordinator(
             return TurnOutcome.CONTINUE_CONVERSATION
         }
 
+        // 2c. Phase 11 Daily Companion (weather, usage modes, MediaSession, far-field status).
+        val companionCommand = CompanionVoiceCommandMatchers.match(exactTranscript)
+        if (companionCommand != null) {
+            val companionRes = try {
+                companionVoiceCommandHandler?.handle(companionCommand)
+            } catch (_: Throwable) {
+                null
+            }
+            if (companionRes != null) {
+                updateState(
+                    lastActionResult = companionRes.statusSummary,
+                    notificationText = companionRes.statusSummary,
+                )
+                if (companionRes.stopListeningForDiscreet) {
+                    stop(companionRes.statusSummary)
+                    return TurnOutcome.EXIT_TO_STANDBY
+                }
+                if (companionRes.spokenText.isNotBlank()) {
+                    val category = when (companionCommand) {
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.MorningBriefing,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.WeatherHome,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.WeatherUniversity,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.ClothingAdvice,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.CommuteRain,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.MorningTemperature,
+                        -> SpeechOutputCategory.MORNING_BRIEFING
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.PauseMusic,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.ResumeMusic,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.NextTrack,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.PreviousTrack,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.WhatIsPlaying,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.VolumeUp,
+                        com.jarvis.assistant.companion.voice.CompanionVoiceCommand.VolumeDown,
+                        -> SpeechOutputCategory.MEDIA_RESPONSE
+                        else -> SpeechOutputCategory.COMMAND_RESPONSE
+                    }
+                    speakResponseAndWait(
+                        text = companionRes.spokenText,
+                        sessionGen = sessionGen,
+                        convGen = convGen,
+                        updateConvState = true,
+                        category = category,
+                    )
+                }
+                return if (companionRes.enterStandbyAfter) {
+                    TurnOutcome.EXIT_TO_STANDBY
+                } else {
+                    TurnOutcome.CONTINUE_CONVERSATION
+                }
+            }
+        }
+
         // 3. Existing Phase 03/08 N-best + CommandInterpreter resolution.
         val resolution = if (recognitionResult != null) {
             speechCommandBridge.resolveWithAlternativesFromDatabase(recognitionResult)
@@ -1496,10 +1570,12 @@ class BackgroundAssistantCoordinator(
         sessionGen: Long,
         convGen: Long,
         updateConvState: Boolean,
+        category: SpeechOutputCategory = SpeechOutputCategory.COMMAND_RESPONSE,
     ) {
         val output = audioOutputCoordinator ?: return
         if (!isCurrentConversation(sessionGen, convGen) || !ownershipController.isReleased()) return
         if (!output.configuration.value.spokenResponsesEnabled) return
+        if (usageModeManager?.canSpeak(category) == false) return
         mutateState { prev ->
             prev.copy(
                 serviceState = AssistantServiceState.VOICE_RESPONSE_ACTIVE,

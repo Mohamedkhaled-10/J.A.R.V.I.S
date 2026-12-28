@@ -16,6 +16,15 @@ import com.jarvis.assistant.background.state.AndroidNotificationPermissionChecke
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
 import com.jarvis.assistant.background.state.SharedPrefsBackgroundSettingsStore
+import com.jarvis.assistant.companion.audio.AndroidAudioDeviceRegistry
+import com.jarvis.assistant.companion.audio.AudioRouteMonitor
+import com.jarvis.assistant.companion.media.AndroidMediaPlatformGateway
+import com.jarvis.assistant.companion.media.MediaSessionControlManager
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
+import com.jarvis.assistant.companion.mode.SharedPrefsUsageModeStore
+import com.jarvis.assistant.companion.mode.SpeechOutputCategory
+import com.jarvis.assistant.companion.voice.CompanionVoiceCommandHandler
+import com.jarvis.assistant.companion.voice.CompanionVoiceCommandMatchers
 import com.jarvis.assistant.data.FoundationRepository
 import com.jarvis.assistant.data.database.JarvisDatabase
 import com.jarvis.assistant.data.execution.ExecutionHistoryRepository
@@ -52,6 +61,10 @@ import com.jarvis.assistant.speech.engine.VoskRecognizerFactory
 import com.jarvis.assistant.speech.engine.VoskRecognizerSession
 import com.jarvis.assistant.speech.engine.VoskSpeechModelManager
 import com.jarvis.assistant.speech.engine.VoskSpeechRecognitionEngine
+import com.jarvis.assistant.speech.farfield.FarFieldBenchmarkEngine
+import com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository
+import com.jarvis.assistant.speech.farfield.SharedPrefsFarFieldSettingsStore
+import com.jarvis.assistant.speech.farfield.SwitchableSpeechModelManager
 import com.jarvis.assistant.speech.integration.SpeechCommandBridge
 import com.jarvis.assistant.speech.permissions.AndroidMicrophonePermissionManager
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
@@ -70,6 +83,14 @@ import com.jarvis.assistant.wakeword.engine.WakeWordDetectionEngine
 import com.jarvis.assistant.wakeword.repository.SharedPrefsWakeWordSettingsRepository
 import com.jarvis.assistant.wakeword.repository.WakeWordSettingsRepository
 import com.jarvis.assistant.wakeword.session.WakeWordSessionCoordinator
+import com.jarvis.assistant.weather.MorningBriefingScheduler
+import com.jarvis.assistant.weather.SharedPrefsWeatherStore
+import com.jarvis.assistant.weather.WeatherApiClient
+import com.jarvis.assistant.weather.WeatherRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.vosk.Model
 
 /**
  * Lightweight manual dependency container keeping J.A.R.V.I.S free of heavy DI frameworks.
@@ -113,9 +134,26 @@ class JarvisAppContainer(
     val deviceLockStateProvider: DeviceLockStateProvider? = null,
     val installedAppResolver: com.jarvis.assistant.device.apps.InstalledAppResolver? = null,
     val notificationMigrationResult: LegacyNotificationMigrationResult? = null,
+    // Phase 11 Daily Companion & Far-Field Voice Intelligence
+    val farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+    val switchableSpeechModelManager: SwitchableSpeechModelManager<Model>? = null,
+    val farFieldBenchmarkEngine: FarFieldBenchmarkEngine? = null,
+    val audioRouteMonitor: AudioRouteMonitor? = null,
+    val usageModeManager: AssistantUsageModeManager? = null,
+    val weatherRepository: WeatherRepository? = null,
+    val morningBriefingScheduler: MorningBriefingScheduler? = null,
+    val mediaSessionControlManager: MediaSessionControlManager? = null,
+    val companionVoiceCommandHandler: CompanionVoiceCommandHandler? = null,
 ) {
     val wakeWordSessionCoordinator: WakeWordSessionCoordinator? =
         wakeWordDetectionEngine?.let { WakeWordSessionCoordinator(it) }
+
+    private val _morningBriefingOpenTrigger = MutableStateFlow(0)
+    val morningBriefingOpenTrigger: StateFlow<Int> = _morningBriefingOpenTrigger.asStateFlow()
+
+    fun notifyOpenMorningBriefingFromReminder() {
+        _morningBriefingOpenTrigger.value += 1
+    }
 
     @Volatile
     var onBackgroundNotificationUpdate: ((BackgroundAssistantSnapshot) -> Unit)? = null
@@ -173,6 +211,46 @@ class JarvisAppContainer(
                     val permissionManager = AndroidMicrophonePermissionManager(appContext)
                     val audioOwnership = AudioOwnershipCoordinator()
 
+                    // Phase 11: Audio route monitor & Daily Usage Modes (zero automatic mic activation)
+                    val audioRouteMonitor = AudioRouteMonitor(AndroidAudioDeviceRegistry(appContext)).apply {
+                        start()
+                    }
+                    val usageModeManager = AssistantUsageModeManager(
+                        store = SharedPrefsUsageModeStore(appContext),
+                        initialHeadphonesConnected = audioRouteMonitor.currentState().headphonesConnected,
+                        liveHeadphonesConnectedProvider = { audioRouteMonitor.hasActiveHeadphoneOutput() },
+                    )
+                    audioRouteMonitor.onHeadphonesConnectionChanged = { connected ->
+                        usageModeManager.onHeadsetConnectionChanged(connected)
+                    }
+
+                    // Phase 11: Isolated Weather Service & Local Morning Briefing Scheduler
+                    val weatherStore = SharedPrefsWeatherStore(appContext)
+                    val weatherRepository = WeatherRepository(
+                        apiClient = WeatherApiClient(),
+                        store = weatherStore,
+                    )
+                    val morningBriefingScheduler = MorningBriefingScheduler(
+                        context = appContext,
+                    )
+
+                    // Phase 11: Far-Field Settings & Switchable Single-Model Vosk Manager
+                    val farFieldSettingsRepo = FarFieldSettingsRepository(
+                        store = SharedPrefsFarFieldSettingsStore(appContext),
+                    )
+                    val standardVoskManager = VoskSpeechModelManager(appContext)
+                    val highAccuracyVoskManager = VoskSpeechModelManager(
+                        context = appContext,
+                        modelId = com.jarvis.assistant.speech.farfield.SpeechModelTier.HIGH_ACCURACY.modelId,
+                        assetFolderName = "model-en-us-lgraph",
+                        targetFolderName = "vosk_model_lgraph",
+                    )
+                    val switchableVoskManager = SwitchableSpeechModelManager(
+                        standardManager = standardVoskManager,
+                        highAccuracyManager = highAccuracyVoskManager,
+                        initialTier = farFieldSettingsRepo.current().preferredModelTier,
+                    )
+
                     // Phase 10: Local Notification Preferences (declared early so grammar refreshes on rule edits)
                     val notifAccessMgr = AndroidNotificationAccessManager(appContext)
                     val notifPrefsStore = SharedPrefsNotificationPreferencesStore(appContext)
@@ -183,18 +261,22 @@ class JarvisAppContainer(
                         onRulesChanged = { grammarProviderRef?.invalidateCommands() },
                     )
 
-                    // Phase 05 + 08 Refinement: Shared lazy Vosk model manager, dynamic command
+                    // Phase 05 + 08 + 11 Refinement: Shared lazy Vosk model manager, dynamic command
                     // grammar provider, and recognizer factory reused by both Voice Test & BG Service.
-                    val voskModelManager = VoskSpeechModelManager(appContext)
                     val grammarProvider = VoiceCommandGrammarProvider(
                         commandRepository = commandRepo,
                         installedAppResolver = installedAppResolver,
                         notificationPreferencesRepository = notifPrefsRepo,
+                        companionCommandsEnabled = true,
                     ).also { grammarProviderRef = it }
                     val voskRecognizerFactory = VoskRecognizerFactory.native()
-                    val audioController = AndroidAudioCaptureController(permissionManager)
+                    val audioController = AndroidAudioCaptureController(
+                        permissionManager = permissionManager,
+                        farFieldSettingsProvider = farFieldSettingsRepo::current,
+                        preferredInputDeviceProvider = audioRouteMonitor::resolvePreferredInputDevice,
+                    )
                     val speechEngine = VoskSpeechRecognitionEngine(
-                        modelManager = voskModelManager,
+                        modelManager = switchableVoskManager,
                         audioCaptureController = audioController,
                         permissionManager = permissionManager,
                         sessionFactory = { model, sampleRate ->
@@ -215,6 +297,21 @@ class JarvisAppContainer(
                                 factory = voskRecognizerFactory,
                             )
                         },
+                        listeningAllowedChecker = {
+                            if (usageModeManager.currentSettings().activeMode ==
+                                com.jarvis.assistant.companion.mode.AssistantUsageMode.DISCREET
+                            ) {
+                                false to "Discreet Mode is active. Exit Discreet Mode before starting voice capture."
+                            } else {
+                                true to null
+                            }
+                        },
+                    )
+                    val farFieldBenchmarkEngine = FarFieldBenchmarkEngine(
+                        speechCommandBridge = bridge,
+                        customCommandMatcher = { transcript ->
+                            CompanionVoiceCommandMatchers.match(transcript)?.javaClass?.simpleName
+                        },
                     )
 
                     // Phase 06: Shared wake word configuration, model manager & diagnostic tracker
@@ -234,6 +331,7 @@ class JarvisAppContainer(
                             diagnosticTracker = wakeWordDiagnosticTracker,
                         ),
                         diagnosticTracker = wakeWordDiagnosticTracker,
+                        listeningAllowedChecker = { usageModeManager.canStartBackgroundListening() },
                     )
 
                     // Phase 07/09: Background listening service components (never auto-started)
@@ -263,9 +361,11 @@ class JarvisAppContainer(
                         diagnosticTracker = wakeWordDiagnosticTracker,
                     )
                     val bgCommandCaptureSession = VoskBackgroundCommandCaptureSession(
-                        modelManager = voskModelManager,
+                        modelManager = switchableVoskManager,
                         grammarProvider = grammarProvider,
                         recognizerFactory = voskRecognizerFactory,
+                        farFieldSettingsProvider = farFieldSettingsRepo::current,
+                        preferredInputDeviceProvider = audioRouteMonitor::resolvePreferredInputDevice,
                     )
                     val bgServiceController = JarvisServiceController(
                         context = appContext,
@@ -273,6 +373,7 @@ class JarvisAppContainer(
                         microphonePermissionManager = permissionManager,
                         notificationPermissionChecker = notificationPermChecker,
                         repository = bgRepository,
+                        usageModeManager = usageModeManager,
                     )
 
                     // Phase 08: Local-only Greeting & Offline Android TextToSpeech coordinator
@@ -288,6 +389,21 @@ class JarvisAppContainer(
                         greetingAudioManager = greetingMgr,
                         ttsEngine = ttsEngine,
                         audioFocusController = AndroidAudioFocusController(appContext),
+                        outputAllowedChecker = { priority ->
+                            val category = when (priority) {
+                                com.jarvis.assistant.speech.response.PlaybackPriority.GREETING ->
+                                    SpeechOutputCategory.GREETING
+                                com.jarvis.assistant.speech.response.PlaybackPriority.NOTIFICATION_ANNOUNCEMENT ->
+                                    SpeechOutputCategory.NOTIFICATION_ANNOUNCEMENT
+                                com.jarvis.assistant.speech.response.PlaybackPriority.COMMAND_RESPONSE,
+                                com.jarvis.assistant.speech.response.PlaybackPriority.PREVIEW,
+                                -> SpeechOutputCategory.COMMAND_RESPONSE
+                                com.jarvis.assistant.speech.response.PlaybackPriority.USER_STOP,
+                                com.jarvis.assistant.speech.response.PlaybackPriority.EMERGENCY_SHUTDOWN,
+                                -> SpeechOutputCategory.COMMAND_RESPONSE
+                            }
+                            usageModeManager.canSpeak(category)
+                        },
                     )
                     bgRepository.updateSnapshot { snap ->
                         snap.copy(
@@ -312,6 +428,9 @@ class JarvisAppContainer(
                         isBackgroundAssistantActive = { bgCoordinatorRef.isRunning() },
                         backgroundAssistantStartedAtMs = { bgCoordinatorRef.startedAtMs() },
                         isSpokenResponsesEnabled = { audioOutputCoord.configuration.value.spokenResponsesEnabled },
+                        isModePermittingAutoAnnouncement = {
+                            usageModeManager.canSpeak(SpeechOutputCategory.NOTIFICATION_ANNOUNCEMENT)
+                        },
                         onAnnouncementQueued = { bgCoordinatorRef.notifyNotificationQueued() },
                         onStopNotificationSpeechOnly = { audioOutputCoord.stopNotificationPlaybackOnly() },
                     )
@@ -321,6 +440,21 @@ class JarvisAppContainer(
                         historyRepository = notifHistoryRepo,
                         installedAppResolver = installedAppResolver,
                         onStopNotificationSpeechOnly = { notifProcessingCoord.stopNotificationReadingOnly() },
+                    )
+
+                    val mediaControlManager = MediaSessionControlManager(
+                        accessChecker = notifAccessMgr,
+                        gateway = AndroidMediaPlatformGateway(appContext),
+                    )
+                    val companionVoiceHandler = CompanionVoiceCommandHandler(
+                        weatherRepository = weatherRepository,
+                        usageModeManager = usageModeManager,
+                        audioRouteMonitor = audioRouteMonitor,
+                        mediaControlManager = mediaControlManager,
+                        farFieldSettingsRepository = farFieldSettingsRepo,
+                        notificationPreferencesRepository = notifPrefsRepo,
+                        notificationVoiceQueryHandler = notifVoiceQueryHandler,
+                        isUiVisibleProvider = lifecycleManager::isActivityVisible,
                     )
 
                     val bgCoordinator = BackgroundAssistantCoordinator(
@@ -339,9 +473,30 @@ class JarvisAppContainer(
                         },
                         notificationProcessingCoordinator = notifProcessingCoord,
                         notificationVoiceQueryHandler = notifVoiceQueryHandler,
+                        usageModeManager = usageModeManager,
+                        companionVoiceCommandHandler = companionVoiceHandler,
                     ).also { bgCoordinatorRef = it }
                     bgRepository.onConversationTimeoutChanged = { option ->
                         bgCoordinator.onConversationTimeoutChanged(option)
+                    }
+                    usageModeManager.onStopListeningRequired = { reason ->
+                        if (bgCoordinator.isRunning()) {
+                            bgCoordinator.stop(reason)
+                        }
+                    }
+                    usageModeManager.onDiscreetModeActivated = { reason ->
+                        if (bgCoordinator.isRunning()) {
+                            bgCoordinator.stop(reason)
+                        }
+                        speechEngine.cancelListening()
+                        wakeWordEngine.onAppBackgrounded()
+                        audioOutputCoord.stopAllOutput()
+                    }
+                    usageModeManager.onSilenceNotificationAudioRequired = {
+                        notifProcessingCoord.stopNotificationReadingOnly()
+                    }
+                    usageModeManager.onSilenceAllSpokenOutputRequired = {
+                        audioOutputCoord.stopAllOutput()
                     }
 
                     containerRef = JarvisAppContainer(
@@ -377,6 +532,15 @@ class JarvisAppContainer(
                         deviceLockStateProvider = lockStateProvider,
                         installedAppResolver = installedAppResolver,
                         notificationMigrationResult = notifMigrationResult,
+                        farFieldSettingsRepository = farFieldSettingsRepo,
+                        switchableSpeechModelManager = switchableVoskManager,
+                        farFieldBenchmarkEngine = farFieldBenchmarkEngine,
+                        audioRouteMonitor = audioRouteMonitor,
+                        usageModeManager = usageModeManager,
+                        weatherRepository = weatherRepository,
+                        morningBriefingScheduler = morningBriefingScheduler,
+                        mediaSessionControlManager = mediaControlManager,
+                        companionVoiceCommandHandler = companionVoiceHandler,
                     )
                     instance = containerRef
                     containerRef

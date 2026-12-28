@@ -95,13 +95,14 @@ class JarvisFoundationTest {
             .toSet()
         val expectedPermissions = setOf(
             "android.permission.RECORD_AUDIO",
+            "android.permission.INTERNET",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_MICROPHONE",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.WAKE_LOCK",
         )
         assertEquals(
-            "Phase 07 must declare ONLY the 5 required permissions (found: ${systemPermissions.joinToString()})",
+            "Must declare ONLY the 6 required permissions including Phase 11 isolated INTERNET (found: ${systemPermissions.joinToString()})",
             expectedPermissions,
             systemPermissions,
         )

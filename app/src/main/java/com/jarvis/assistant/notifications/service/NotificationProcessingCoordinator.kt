@@ -48,6 +48,7 @@ class NotificationProcessingCoordinator(
     private val isBackgroundAssistantActive: () -> Boolean,
     private val backgroundAssistantStartedAtMs: () -> Long,
     private val isSpokenResponsesEnabled: () -> Boolean = { true },
+    private val isModePermittingAutoAnnouncement: () -> Boolean = { true },
     private val onAnnouncementQueued: () -> Unit = {},
     private val onStopNotificationSpeechOnly: () -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -152,7 +153,7 @@ class NotificationProcessingCoordinator(
             clearPendingAnnouncements()
             return null
         }
-        if (!isBackgroundAssistantActive() || !isSpokenResponsesEnabled()) {
+        if (!isBackgroundAssistantActive() || !isSpokenResponsesEnabled() || !isModePermittingAutoAnnouncement()) {
             return null
         }
         if (QuietHoursEvaluator.isQuietHoursActive(global.quietHours, now, timeZone)) {
@@ -227,7 +228,7 @@ class NotificationProcessingCoordinator(
         // Pre-start backlog before Background Assistant started must NEVER be spoken automatically.
         val startedAt = backgroundAssistantStartedAtMs()
         if (startedAt > 0L && snapshot.postTimeMs < startedAt) return false
-        if (!isSpokenResponsesEnabled()) return false
+        if (!isSpokenResponsesEnabled() || !isModePermittingAutoAnnouncement()) return false
 
         // Lock-screen policy check
         val locked = lockStateProvider.isDeviceLocked()
@@ -273,7 +274,7 @@ class NotificationProcessingCoordinator(
         val global = preferencesRepository.currentGlobalSettings()
         if (!global.masterEnabled || !global.autoAnnounceEnabled) return
         if (!accessChecker.isNotificationAccessGranted()) return
-        if (!isBackgroundAssistantActive() || !isSpokenResponsesEnabled()) return
+        if (!isBackgroundAssistantActive() || !isSpokenResponsesEnabled() || !isModePermittingAutoAnnouncement()) return
         if (!rule.processNotifications || !rule.automaticAnnouncement) return
 
         val locked = lockStateProvider.isDeviceLocked()

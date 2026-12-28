@@ -87,6 +87,7 @@ class JarvisAudioOutputCoordinator(
     private val greetingAudioManager: GreetingAudioManager,
     private val ttsEngine: JarvisVoiceResponseEngine,
     private val audioFocusController: AudioFocusController,
+    private val outputAllowedChecker: ((PlaybackPriority) -> Boolean)? = null,
 ) {
     private val outputMutex = Mutex()
     private val playbackStateLock = Any()
@@ -144,6 +145,17 @@ class JarvisAudioOutputCoordinator(
         }
 
         return outputMutex.withLock {
+            if (outputAllowedChecker?.invoke(priority) == false) {
+                val msg = "Greeting suppressed by active audio privacy policy (no private route)."
+                _snapshot.update {
+                    it.copy(
+                        activePlaybackLabel = "IDLE",
+                        lastPlaybackResult = msg,
+                        lastError = null,
+                    )
+                }
+                return@withLock GreetingPlaybackResult.Cancelled
+            }
             val myToken = synchronized(playbackStateLock) {
                 tokenCounter += 1L
                 activePlaybackToken = tokenCounter
@@ -241,6 +253,17 @@ class JarvisAudioOutputCoordinator(
         }
 
         return outputMutex.withLock {
+            if (outputAllowedChecker?.invoke(priority) == false) {
+                val msg = "Spoken output suppressed by active audio privacy policy (no private route)."
+                _snapshot.update {
+                    it.copy(
+                        activePlaybackLabel = "IDLE",
+                        lastPlaybackResult = msg,
+                        lastError = null,
+                    )
+                }
+                return@withLock SpeechPlaybackResult.Cancelled
+            }
             val myToken = synchronized(playbackStateLock) {
                 tokenCounter += 1L
                 activePlaybackToken = tokenCounter

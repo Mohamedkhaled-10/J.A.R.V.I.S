@@ -56,6 +56,9 @@ import com.jarvis.assistant.core.design.VoidBlack
 import com.jarvis.assistant.background.service.JarvisServiceController
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.companion.audio.AudioRouteMonitor
+import com.jarvis.assistant.companion.media.MediaSessionControlManager
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
 import com.jarvis.assistant.device.apps.InstalledAppResolver
 import com.jarvis.assistant.domain.model.FutureFeaturePreview
 import com.jarvis.assistant.domain.model.PermissionOverviewItem
@@ -63,9 +66,13 @@ import com.jarvis.assistant.domain.model.ThemeSwatchItem
 import com.jarvis.assistant.notifications.access.NotificationAccessChecker
 import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
 import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
+import com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository
+import com.jarvis.assistant.speech.farfield.SwitchableSpeechModelManager
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.speech.response.AndroidTextToSpeechEngine
 import com.jarvis.assistant.speech.response.JarvisAudioOutputCoordinator
+import com.jarvis.assistant.weather.MorningBriefingScheduler
+import com.jarvis.assistant.weather.WeatherRepository
 
 @Composable
 fun SettingsScreen(
@@ -82,6 +89,14 @@ fun SettingsScreen(
     notificationHistoryRepository: NotificationHistoryRepository? = null,
     installedAppResolver: InstalledAppResolver? = null,
     onOpenNotificationHistory: () -> Unit = {},
+    usageModeManager: AssistantUsageModeManager? = null,
+    audioRouteMonitor: AudioRouteMonitor? = null,
+    weatherRepository: WeatherRepository? = null,
+    morningBriefingScheduler: MorningBriefingScheduler? = null,
+    mediaSessionControlManager: MediaSessionControlManager? = null,
+    farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+    switchableSpeechModelManager: SwitchableSpeechModelManager<*>? = null,
+    onOpenVoiceAccuracyLab: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(
             deviceActionExecutor = deviceActionExecutor,
@@ -95,6 +110,13 @@ fun SettingsScreen(
             notificationPreferencesRepository = notificationPreferencesRepository,
             notificationHistoryRepository = notificationHistoryRepository,
             installedAppResolver = installedAppResolver,
+            usageModeManager = usageModeManager,
+            audioRouteMonitor = audioRouteMonitor,
+            weatherRepository = weatherRepository,
+            morningBriefingScheduler = morningBriefingScheduler,
+            mediaSessionControlManager = mediaSessionControlManager,
+            farFieldSettingsRepository = farFieldSettingsRepository,
+            switchableSpeechModelManager = switchableSpeechModelManager,
         ),
     ),
 ) {
@@ -441,6 +463,44 @@ fun SettingsScreen(
                     onOpenHistory = onOpenNotificationHistory,
                     onRequestClearAllHistory = viewModel::openClearNotificationHistoryDialog,
                 )
+            }
+
+            // Phase 11 Daily Companion Modes, Open-Meteo Cities, Headset Route & Reminder (index 6)
+            if (uiState.companion.available) {
+                item {
+                    DailyCompanionSettingsPanel(
+                        state = uiState.companion,
+                        headsetMicPreference = uiState.farField.settings.headsetMicPreference,
+                        onSelectMode = viewModel::selectUsageMode,
+                        onToggleAutoCommute = viewModel::setAutoCommuteOnHeadset,
+                        onToggleCampusWakeAllowed = viewModel::setCampusWakeWordAllowed,
+                        onSelectHeadsetMicPreference = viewModel::selectHeadsetMicPreference,
+                        onCityQueryChange = viewModel::updateCitySearchQuery,
+                        onSearchCity = viewModel::searchWeatherCities,
+                        onSaveCandidate = viewModel::saveWeatherCandidate,
+                        onRemoveSavedLocation = viewModel::removeWeatherLocation,
+                        onRefreshWeather = viewModel::refreshAllWeather,
+                        onToggleMorningReminder = viewModel::setMorningBriefingReminderEnabled,
+                        onSelectReminderLocation = viewModel::selectMorningReminderLocation,
+                    )
+                }
+            }
+
+            // Phase 11 Far-Field Voice Intelligence & Accuracy Lab (index 7)
+            if (uiState.farField.available) {
+                item {
+                    VoiceRecognitionAdvancedPanel(
+                        state = uiState.farField,
+                        onSelectProfile = viewModel::selectVoiceProfile,
+                        onSelectInputSource = viewModel::selectAudioInputSource,
+                        onToggleAdaptiveVad = viewModel::setAdaptiveVadEnabled,
+                        onToggleNoiseSuppressor = viewModel::setNoiseSuppressorEnabled,
+                        onToggleAutomaticGainControl = viewModel::setAutomaticGainControlEnabled,
+                        onSelectModelTier = viewModel::selectSpeechModelTier,
+                        onResetToStableDefault = viewModel::resetFarFieldToStableDefault,
+                        onOpenVoiceAccuracyLab = onOpenVoiceAccuracyLab,
+                    )
+                }
             }
 
             // Identity & Runtime Configuration

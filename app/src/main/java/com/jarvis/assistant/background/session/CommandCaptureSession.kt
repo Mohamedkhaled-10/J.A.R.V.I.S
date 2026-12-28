@@ -1,9 +1,11 @@
 package com.jarvis.assistant.background.session
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import com.jarvis.assistant.speech.audio.AndroidAudioCaptureController
 import com.jarvis.assistant.speech.audio.AudioCaptureConfiguration
 import com.jarvis.assistant.speech.engine.ModelLoadResult
 import com.jarvis.assistant.speech.engine.SpeechModelManager
@@ -11,6 +13,14 @@ import com.jarvis.assistant.speech.engine.VoiceCommandGrammarProvider
 import com.jarvis.assistant.speech.engine.VoskRecognizerFactory
 import com.jarvis.assistant.speech.engine.VoskRecognizerHandle
 import com.jarvis.assistant.speech.engine.VoskRecognizerSession
+import com.jarvis.assistant.speech.farfield.AdaptiveSpeechEndpointDetector
+import com.jarvis.assistant.speech.farfield.AndroidAudioEffectsController
+import com.jarvis.assistant.speech.farfield.AudioCaptureTelemetry
+import com.jarvis.assistant.speech.farfield.AudioEffectsController
+import com.jarvis.assistant.speech.farfield.AudioEffectsStatus
+import com.jarvis.assistant.speech.farfield.AudioInputSourceOption
+import com.jarvis.assistant.speech.farfield.FarFieldSettings
+import com.jarvis.assistant.speech.farfield.HeadsetMicPreference
 import com.jarvis.assistant.speech.model.SpeechAlternative
 import com.jarvis.assistant.speech.model.SpeechRecognitionResult
 import com.jarvis.assistant.speech.model.WordRecognitionResult
@@ -23,7 +33,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.vosk.Model
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sqrt
 
 /**
  * Configuration for a single wake-triggered background Vosk command capture.
@@ -84,6 +93,7 @@ interface CommandCaptureSession {
     }
     fun cancel()
     fun releaseResources()
+    fun lastTelemetry(): AudioCaptureTelemetry? = null
 }
 
 /**
@@ -94,6 +104,7 @@ interface CommandCaptureSession {
  * Guarantees:
  * - Zero raw PCM saved or uploaded.
  * - Real Vosk endpoint detection + bounded silence timeout + 10s max window.
+ * - Optional Far-Field adaptive VAD, DSP AudioEffects (released in `finally`), and preferred mic routing.
  * - Guaranteed `AudioRecord.stop()` / `release()` and `Recognizer.close()` in `finally`.
  */
 class VoskBackgroundCommandCaptureSession(
@@ -102,6 +113,9 @@ class VoskBackgroundCommandCaptureSession(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val grammarProvider: VoiceCommandGrammarProvider? = null,
     private val recognizerFactory: VoskRecognizerFactory<Model> = VoskRecognizerFactory.native(),
+    private val farFieldSettingsProvider: () -> FarFieldSettings = { FarFieldSettings.STABLE_DEFAULT },
+    private val preferredInputDeviceProvider: (HeadsetMicPreference) -> AudioDeviceInfo? = { null },
+    private val audioEffectsFactory: () -> AudioEffectsController = { AndroidAudioEffectsController() },
 ) : CommandCaptureSession {
 
     private val capturing = AtomicBoolean(false)
@@ -110,8 +124,13 @@ class VoskBackgroundCommandCaptureSession(
     @Volatile
     private var activeAudioRecord: AudioRecord? = null
 
+    @Volatile
+    private var latestTelemetry: AudioCaptureTelemetry = AudioCaptureTelemetry()
+
     override val isModelLoaded: Boolean get() = modelManager.isLoaded
     override val isCapturing: Boolean get() = capturing.get()
+
+    override fun lastTelemetry(): AudioCaptureTelemetry = latestTelemetry
 
     override fun isModelAssetPresent(): Boolean = modelManager.isAssetModelPresent()
 
@@ -146,6 +165,7 @@ class VoskBackgroundCommandCaptureSession(
         cancelled.set(false)
 
         var record: AudioRecord? = null
+        var effectsController: AudioEffectsController? = null
         var recognizerHandle: VoskRecognizerHandle? = null
         try {
             if (cancelled.get() || !currentCoroutineContext().isActive) {
@@ -169,6 +189,19 @@ class VoskBackgroundCommandCaptureSession(
             }
             if (cancelled.get() || !currentCoroutineContext().isActive) {
                 return@withContext CommandCaptureResult.Cancelled
+            }
+
+            val settings = farFieldSettingsProvider()
+            val policy = settings.resolveCapturePolicy()
+            val effectiveSilenceAfterSpeechMs = if (settings.profile == com.jarvis.assistant.speech.farfield.VoiceRecognitionProfile.STABLE) {
+                config.silenceAfterSpeechMs
+            } else {
+                maxOf(config.silenceAfterSpeechMs, policy.silenceAfterSpeechMs)
+            }
+            val effectiveInitialNoSpeechTimeoutMs = if (settings.profile == com.jarvis.assistant.speech.farfield.VoiceRecognitionProfile.STABLE) {
+                config.initialNoSpeechTimeoutMs
+            } else {
+                maxOf(config.initialNoSpeechTimeoutMs, policy.initialNoSpeechTimeoutMs)
             }
 
             // Refresh command grammar snapshot off the main thread right before creating recognizer.
@@ -196,13 +229,47 @@ class VoskBackgroundCommandCaptureSession(
             }
 
             val bufferBytes = maxOf(minBuf * 2, config.sampleRateHz) // >= 500 ms buffer
-            val createdRecord = createAudioRecord(config.sampleRateHz, bufferBytes)
-                ?: return@withContext CommandCaptureResult.Failed(
-                    message = "Unable to initialize AudioRecord for background command capture.",
-                    errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_INIT_FAILED,
-                )
+            val createdWithSource = createAudioRecord(
+                sampleRateHz = config.sampleRateHz,
+                bufferBytes = bufferBytes,
+                sources = settings.inputSource.sourceChainWithFallback(),
+            ) ?: return@withContext CommandCaptureResult.Failed(
+                message = "Unable to initialize AudioRecord for background command capture.",
+                errorCategory = CommandCaptureErrorCategory.AUDIO_RECORD_INIT_FAILED,
+            )
+            val createdRecord = createdWithSource.first
+            val sourceUsed = createdWithSource.second
             record = createdRecord
             activeAudioRecord = createdRecord
+
+            val preferredDevice = try {
+                preferredInputDeviceProvider(settings.headsetMicPreference)
+            } catch (_: Throwable) {
+                null
+            }
+            if (preferredDevice != null) {
+                try {
+                    createdRecord.setPreferredDevice(preferredDevice)
+                } catch (_: Throwable) {
+                    // Best-effort mic routing preference
+                }
+            }
+
+            var effectsStatus = AudioEffectsStatus()
+            if (policy.requestNoiseSuppressor || policy.requestAutomaticGainControl) {
+                effectsController = audioEffectsFactory()
+                effectsStatus = try {
+                    effectsController.attach(
+                        audioSessionId = createdRecord.audioSessionId,
+                        audioSource = sourceUsed,
+                        requestNoiseSuppressor = policy.requestNoiseSuppressor,
+                        requestAutomaticGainControl = policy.requestAutomaticGainControl,
+                    )
+                } catch (_: Throwable) {
+                    AudioEffectsStatus(statusSummary = "DSP: Unavailable")
+                }
+            }
+
             if (cancelled.get() || !currentCoroutineContext().isActive) {
                 return@withContext CommandCaptureResult.Cancelled
             }
@@ -257,6 +324,42 @@ class VoskBackgroundCommandCaptureSession(
             if (cancelled.get() || !currentCoroutineContext().isActive) {
                 return@withContext CommandCaptureResult.Cancelled
             }
+
+            val routedInfo = try {
+                createdRecord.routedDevice
+            } catch (_: Throwable) {
+                null
+            }
+            val routedName = routedInfo?.productName?.toString()?.takeIf { it.isNotBlank() } ?: "System Default"
+            val routedType = AndroidAudioCaptureController.describeInputDeviceType(routedInfo)
+            val detectorPolicy = if (policy.profile == com.jarvis.assistant.speech.farfield.VoiceRecognitionProfile.STABLE &&
+                !policy.useAdaptiveVad
+            ) {
+                policy.copy(
+                    fixedSilenceThresholdRms = config.silenceRmsThreshold,
+                    silenceAfterSpeechMs = effectiveSilenceAfterSpeechMs,
+                    trailingWordHangoverMs = 0L,
+                )
+            } else {
+                policy.copy(silenceAfterSpeechMs = effectiveSilenceAfterSpeechMs)
+            }
+            val endpointDetector = AdaptiveSpeechEndpointDetector(detectorPolicy, initialSessionStartMs = startMs)
+
+            latestTelemetry = AudioCaptureTelemetry(
+                sampleRateHz = config.sampleRateHz,
+                activeAudioSource = sourceUsed,
+                activeSourceLabel = AudioInputSourceOption.labelForAndroidSource(sourceUsed),
+                routedInputDeviceName = routedName,
+                routedInputDeviceType = routedType,
+                preferredDeviceRequested = preferredDevice?.productName?.toString()?.takeIf { it.isNotBlank() }
+                    ?: settings.headsetMicPreference.displayLabel,
+                audioEffectsStatus = effectsStatus,
+                activeSpeechThresholdRms = detectorPolicy.fixedSilenceThresholdRms,
+                minBufferSizeBytes = minBuf,
+                configuredBufferSizeBytes = bufferBytes,
+                configuredBufferDurationMs = AudioCaptureTelemetry.bufferBytesToMs(bufferBytes, config.sampleRateHz),
+            )
+
             onListeningStarted()
 
             val pcmBytes = ByteArray(4_096)
@@ -279,8 +382,16 @@ class VoskBackgroundCommandCaptureSession(
                 }
 
                 val now = clockMs()
-                val rms = computePcm16LeRms(pcmBytes, read)
-                if (rms >= config.silenceRmsThreshold) {
+                val chunkAnalysis = endpointDetector.processChunk(pcmBytes, read, now)
+                latestTelemetry = latestTelemetry.copy(
+                    inputRms = chunkAnalysis.rms,
+                    normalizedLevel = chunkAnalysis.normalizedLevel,
+                    peakAmplitude = maxOf(latestTelemetry.peakAmplitude, chunkAnalysis.peakAmplitude),
+                    ambientNoiseRms = chunkAnalysis.ambientNoiseRms,
+                    activeSpeechThresholdRms = chunkAnalysis.activeThresholdRms,
+                    clippingDetected = latestTelemetry.clippingDetected || chunkAnalysis.clippingDetected,
+                )
+                if (chunkAnalysis.isSpeechActive) {
                     heardSpeech = true
                     lastActivityMs = now
                 }
@@ -303,6 +414,7 @@ class VoskBackgroundCommandCaptureSession(
                         )
                         latestText = segments.joinToString(" ").trim()
                         heardSpeech = true
+                        endpointDetector.markTranscriptActivity(now)
                         endpointDetected = true
                         onPartialTranscript(latestText)
                         // Single-command capture completes immediately upon real Vosk phrase endpoint.
@@ -315,6 +427,7 @@ class VoskBackgroundCommandCaptureSession(
                     if (partial.isNotBlank()) {
                         heardSpeech = true
                         lastActivityMs = now
+                        endpointDetector.markTranscriptActivity(now)
                         val combined = VoskRecognizerSession.combinePartial(segments, partial)
                         if (combined != latestText) {
                             latestText = combined
@@ -324,11 +437,11 @@ class VoskBackgroundCommandCaptureSession(
                 }
 
                 val silentForMs = now - lastActivityMs
-                if (!heardSpeech && elapsed >= config.initialNoSpeechTimeoutMs) {
+                if (!heardSpeech && elapsed >= effectiveInitialNoSpeechTimeoutMs) {
                     timedOut = true
                     break
                 }
-                if (heardSpeech && silentForMs >= config.silenceAfterSpeechMs) {
+                if (heardSpeech && (chunkAnalysis.isSilenceEndpointReached || silentForMs >= (effectiveSilenceAfterSpeechMs + detectorPolicy.trailingWordHangoverMs))) {
                     endpointDetected = true
                     break
                 }
@@ -392,6 +505,11 @@ class VoskBackgroundCommandCaptureSession(
                 errorCategory = CommandCaptureErrorCategory.UNEXPECTED_ERROR,
             )
         } finally {
+            try {
+                effectsController?.release()
+            } catch (_: Throwable) {
+                // Safe cleanup
+            }
             val rec = record
             if (rec != null) {
                 try {
@@ -439,9 +557,12 @@ class VoskBackgroundCommandCaptureSession(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(sampleRateHz: Int, bufferBytes: Int): AudioRecord? {
-        val sources = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
-        for (source in sources) {
+    private fun createAudioRecord(
+        sampleRateHz: Int,
+        bufferBytes: Int,
+        sources: List<Int> = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
+    ): Pair<AudioRecord, Int>? {
+        for (source in sources.distinct()) {
             val candidate = try {
                 AudioRecord(
                     source,
@@ -454,7 +575,7 @@ class VoskBackgroundCommandCaptureSession(
                 null
             }
             if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
-                return candidate
+                return candidate to source
             }
             try {
                 candidate?.release()
@@ -463,21 +584,5 @@ class VoskBackgroundCommandCaptureSession(
             }
         }
         return null
-    }
-
-    private fun computePcm16LeRms(bytes: ByteArray, length: Int): Float {
-        val sampleCount = length / 2
-        if (sampleCount <= 0) return 0f
-        var sumSq = 0.0
-        var i = 0
-        while (i + 1 < length) {
-            val lo = bytes[i].toInt() and 0xFF
-            val hi = bytes[i + 1].toInt()
-            val sample = ((hi shl 8) or lo).toShort()
-            val norm = sample.toDouble() / 32768.0
-            sumSq += norm * norm
-            i += 2
-        }
-        return sqrt(sumSq / sampleCount).toFloat()
     }
 }

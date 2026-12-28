@@ -174,16 +174,16 @@
     <string name="settings_language_value">English (Only)</string>
     <string name="settings_mode_label">Operating Mode</string>
     <string name="settings_mode_value">Local First (Offline)</string>
-    <string name="settings_cloud_label">Cloud / External APIs</string>
-    <string name="settings_cloud_value">Disabled (Zero Dependency)</string>
+    <string name="settings_cloud_label">Weather Network Access</string>
+    <string name="settings_cloud_value">Isolated Open-Meteo Weather Only</string>
     <string name="settings_theme_label">Active Theme</string>
     <string name="settings_theme_value">Stark Dark HUD • Electric Cyan</string>
     <string name="settings_font_label">Typography</string>
     <string name="settings_font_value">Orbitron / Space Grotesk / JetBrains Mono</string>
-    <string name="settings_permissions_summary">RECORD_AUDIO • POST_NOTIFICATIONS • FGS Microphone • PARTIAL_WAKE_LOCK</string>
-    <string name="settings_permissions_note">Declares RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, POST_NOTIFICATIONS (Android 13+), and WAKE_LOCK strictly for local offline wake word and Vosk command capture, plus the privacy-hardened AccessibilityService, opt-in NotificationListenerService (service binding only), and narrow ACTION_MAIN / CATEGORY_LAUNCHER package queries. No INTERNET, BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW, QUERY_ALL_PACKAGES, READ_CONTACTS, READ_CALL_LOG, READ_SMS, or Device Admin permissions are declared.</string>
-    <string name="settings_about_title">J.A.R.V.I.S — v1.9.2 (Wake-to-Vosk Handoff Repair)</string>
-    <string name="settings_about_body">Native Kotlin &amp; Jetpack Compose local-first assistant with Room SQLite v4 (plus isolated backup-excluded NotificationDatabase v1), AES-256-GCM AndroidKeyStore notification body protection, privacy-aware Notification Intelligence, Command Intelligence Engine, honest Android app switching, offline Vosk English speech recognition, verified custom jarvis.onnx openWakeWord pipeline, service-owned continuous conversation engine, owner-provided greeting clip (once per session), and strictly offline English (US) Android TextToSpeech responses.</string>
+    <string name="settings_permissions_summary">RECORD_AUDIO • POST_NOTIFICATIONS • FGS Microphone • PARTIAL_WAKE_LOCK • INTERNET (Weather)</string>
+    <string name="settings_permissions_note">Declares RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, POST_NOTIFICATIONS (Android 13+), and WAKE_LOCK strictly for local offline wake word and Vosk command capture, plus isolated INTERNET strictly inside WeatherApiClient (allowlisted to Open-Meteo HTTPS endpoints only), privacy-hardened AccessibilityService, opt-in NotificationListenerService (notifications + active MediaSession controls), and narrow ACTION_MAIN / CATEGORY_LAUNCHER queries. Zero GPS/location, MEDIA_CONTENT_CONTROL, Bluetooth, BOOT_COMPLETED, exact alarm, QUERY_ALL_PACKAGES, or contacts/SMS permissions are declared.</string>
+    <string name="settings_about_title">J.A.R.V.I.S — v2.0.1 (Daily Campus Companion &amp; Far-Field Voice)</string>
+    <string name="settings_about_body">Native Kotlin &amp; Jetpack Compose local-first assistant with Room SQLite v4 (plus isolated backup-excluded NotificationDatabase v1), AES-256-GCM AndroidKeyStore notification body protection, privacy-aware Notification Intelligence, Daily Usage Modes (Morning, Commute, Campus, Discreet, Home), isolated Open-Meteo weather &amp; briefing, MediaSession &amp; headphone audio routing, offline Vosk English + Far-Field Voice Accuracy Lab, and custom jarvis.onnx openWakeWord pipeline.</string>
     <string name="settings_phase_badge">ROADMAP</string>
     <string name="settings_not_declared">NOT DECLARED</string>
     <string name="settings_next_phase_note">Original owner-provided welcome_sir.wav (44.1 kHz stereo, 16-bit PCM WAV, 6.08 s) is bundled unmodified in app/src/main/assets/audio/ and plays once per active service session. Subsequent wakes use offline TTS acknowledgements.</string>
@@ -230,7 +230,7 @@
     <string name="voice_audio_test_error">Test Error Response</string>
     <string name="voice_audio_stop_playback">Stop Playback</string>
     <string name="voice_audio_refresh">Refresh Audio Status</string>
-    <string name="voice_audio_privacy_note">Local audio only: greeting playback uses only the owner-provided welcome_sir.wav unmodified (never affected by TTS rate or pitch). Spoken responses use strictly installed offline English (US) Android TextToSpeech voices — zero cloud TTS, zero voice cloning, zero INTERNET permission.</string>
+    <string name="voice_audio_privacy_note">Local audio only: greeting playback uses only the owner-provided welcome_sir.wav unmodified (never affected by TTS rate or pitch). Spoken responses use strictly installed offline English (US) Android TextToSpeech voices — zero cloud TTS and zero voice cloning. Speech recognition, microphone audio, voice transcripts, and notifications remain strictly local and are never uploaded. Internet access (INTERNET) is used exclusively for isolated Open-Meteo weather endpoints.</string>
 
     <!-- Phase 09 Continuous Conversation Engine -->
     <string name="bg_standby_button">STAND BY</string>
@@ -259,4 +259,22 @@
     <string name="notif_clear_all_body">This permanently deletes every saved notification record and destroys all notification AndroidKeyStore encryption keys. Your commands, aliases, and execution logs are preserved.</string>
     <string name="notif_clear_all_confirm">Clear All</string>
     <string name="notif_privacy_footer">Strict local privacy: Android notifications are inspected only for apps you explicitly allow (all OFF by default). No contacts, call logs, SMS, RemoteViews scraping, Accessibility screen reading, or network transmission.</string>
+
+    <!-- Phase 11 Daily Campus Companion & Far-Field Voice Intelligence -->
+    <string name="companion_section_title">DAILY COMPANION</string>
+    <string name="companion_modes_title">DAILY USAGE MODES</string>
+    <string name="companion_discreet_pause_btn">Discreet Pause</string>
+    <string name="companion_resume_listening_btn">Resume Listening</string>
+    <string name="companion_weather_title">MORNING BRIEFING &amp; WEATHER</string>
+    <string name="companion_weather_attribution">Weather data by Open-Meteo</string>
+    <string name="companion_weather_city_hint">Search city (e.g., Tanta, Gharbia, Egypt)</string>
+    <string name="companion_weather_search_btn">Search</string>
+    <string name="companion_weather_refresh_btn">Refresh Weather</string>
+    <string name="companion_media_title">HEADPHONES &amp; MEDIA</string>
+    <string name="companion_farfield_title">FAR-FIELD VOICE INTELLIGENCE</string>
+    <string name="companion_open_voice_lab_btn">Open Far-Field Voice Accuracy Lab</string>
+    <string name="voice_lab_screen_title">VOICE ACCURACY LAB</string>
+    <string name="voice_lab_screen_subtitle">FAR-FIELD DIAGNOSTICS • NO AUTO EXECUTION</string>
+    <string name="voice_lab_disclaimer">Lab scores reflect local device acoustic tests and never fabricate accuracy. Zero audio PCM is recorded or transmitted; device actions never execute automatically from lab runs.</string>
+    <string name="voice_lab_buffer_size_note">Buffer size reports the actual active capture configuration only; a larger buffer does not automatically improve speech recognition accuracy.</string>
 </resources>

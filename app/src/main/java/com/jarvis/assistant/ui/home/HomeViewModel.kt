@@ -11,6 +11,13 @@ import com.jarvis.assistant.background.session.BackgroundAssistantSnapshot
 import com.jarvis.assistant.background.session.ConversationState
 import com.jarvis.assistant.background.state.BackgroundAssistantRepository
 import com.jarvis.assistant.background.state.NotificationPermissionChecker
+import com.jarvis.assistant.companion.audio.AudioRouteMonitor
+import com.jarvis.assistant.companion.audio.AudioRouteState
+import com.jarvis.assistant.companion.media.ActiveMediaSnapshot
+import com.jarvis.assistant.companion.media.MediaSessionControlManager
+import com.jarvis.assistant.companion.mode.AssistantUsageMode
+import com.jarvis.assistant.companion.mode.AssistantUsageModeManager
+import com.jarvis.assistant.companion.mode.UsageModeSettings
 import com.jarvis.assistant.data.FoundationRepository
 import com.jarvis.assistant.data.execution.ExecutionHistoryRepository
 import com.jarvis.assistant.device.accessibility.AccessibilityControlBridge
@@ -26,10 +33,16 @@ import com.jarvis.assistant.notifications.data.NotificationHistoryRepository
 import com.jarvis.assistant.notifications.model.NotificationGlobalSettings
 import com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository
 import com.jarvis.assistant.speech.engine.SpeechRecognitionEngine
+import com.jarvis.assistant.speech.farfield.FarFieldSettings
+import com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository
 import com.jarvis.assistant.speech.permissions.MicrophonePermissionManager
 import com.jarvis.assistant.wakeword.engine.WakeWordDetectionEngine
 import com.jarvis.assistant.wakeword.model.WakeWordEngineSnapshot
 import com.jarvis.assistant.wakeword.model.WakeWordState
+import com.jarvis.assistant.weather.MorningBriefingGenerator
+import com.jarvis.assistant.weather.SavedLocationType
+import com.jarvis.assistant.weather.WeatherRepository
+import com.jarvis.assistant.weather.WeatherRepositoryState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +57,9 @@ private data class HomeOverlayState(
     val showNotificationRationaleDialog: Boolean = false,
     val showMicRationaleDialog: Boolean = false,
     val notificationPermissionPermanentlyDenied: Boolean = false,
+    val companionNotice: String? = null,
+    val mediaTick: Int = 0,
+    val highlightBriefing: Boolean = false,
 )
 
 class HomeViewModel(
@@ -60,6 +76,12 @@ class HomeViewModel(
     private val notificationAccessChecker: NotificationAccessChecker? = null,
     private val notificationPreferencesRepository: NotificationPreferencesRepository? = null,
     private val notificationHistoryRepository: NotificationHistoryRepository? = null,
+    private val usageModeManager: AssistantUsageModeManager? = null,
+    private val audioRouteMonitor: AudioRouteMonitor? = null,
+    private val weatherRepository: WeatherRepository? = null,
+    private val mediaSessionControlManager: MediaSessionControlManager? = null,
+    private val farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+    private val morningBriefingOpenTrigger: StateFlow<Int>? = null,
 ) : ViewModel() {
 
     private val initialTelemetry = foundationRepository.getDeviceTelemetry()
@@ -113,12 +135,80 @@ class HomeViewModel(
         Triple(access, global, allowedApps to histCount)
     }
 
+    private val companionAvailable = usageModeManager != null ||
+        audioRouteMonitor != null ||
+        weatherRepository != null ||
+        mediaSessionControlManager != null ||
+        farFieldSettingsRepository != null
+
+    private val usageModeSettingsFlow = usageModeManager?.settings ?: flowOf(UsageModeSettings())
+    private val usageModePolicyFlow = usageModeManager?.policy
+        ?: flowOf(AssistantUsageModeManager.computePolicy(UsageModeSettings(), false))
+    private val audioRouteFlow = audioRouteMonitor?.state ?: flowOf(AudioRouteState())
+    private val weatherStateFlow = weatherRepository?.state ?: flowOf(WeatherRepositoryState())
+    private val farFieldSettingsFlow = farFieldSettingsRepository?.settings ?: flowOf(FarFieldSettings.STABLE_DEFAULT)
+
+    private val companionBaseFlow = combine(
+        usageModeSettingsFlow,
+        usageModePolicyFlow,
+        audioRouteFlow,
+        weatherStateFlow,
+        farFieldSettingsFlow,
+    ) { modeSettings, modePolicy, route, weather, farField ->
+        CompanionRawTuple(modeSettings, modePolicy, route, weather, farField)
+    }
+
+    private val companionFlow = combine(
+        companionBaseFlow,
+        overlayState,
+        notifHistoryCountFlow,
+    ) { raw, overlay, notifCount ->
+        val mediaSnap = mediaSessionControlManager?.inspectActiveMedia() ?: ActiveMediaSnapshot(
+            hasNotificationAccess = false,
+            hasActiveSession = false,
+            isPlaying = false,
+            statusMessage = "Media controls unavailable.",
+        )
+        val reminderType = raw.weather.reminderSettings.locationType
+        val targetType = when {
+            raw.weather.locations.containsKey(reminderType) -> reminderType
+            raw.weather.locations.containsKey(SavedLocationType.HOME) -> SavedLocationType.HOME
+            else -> SavedLocationType.UNIVERSITY
+        }
+        val targetLoc = raw.weather.locations[targetType]
+        val briefing = if (raw.weather.locations.isNotEmpty() || overlay.highlightBriefing) {
+            MorningBriefingGenerator.build(
+                weatherResult = raw.weather.forecasts[targetType],
+                locationType = targetType,
+                savedLocation = targetLoc,
+                unreadNotificationCount = notifCount,
+                notificationSummaryText = if (notifCount > 0) "$notifCount recent notifications saved." else "",
+                activeModeLabel = raw.modeSettings.activeMode.shortLabel,
+            )
+        } else {
+            null
+        }
+        CompanionHomeUiState(
+            available = companionAvailable,
+            usageModeSettings = raw.modeSettings,
+            spokenOutputPolicy = raw.modePolicy,
+            audioRouteState = raw.route,
+            farFieldSettings = raw.farField,
+            activeMediaSnapshot = mediaSnap,
+            weatherState = raw.weather,
+            morningBriefing = briefing,
+            highlightBriefingCard = overlay.highlightBriefing,
+            statusNotice = overlay.companionNotice,
+        )
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         baseFlow,
         wakeWordFlow,
         bgFlow,
         notifFlow,
-    ) { (summary, logCount, speechSnap), wakeSnap, (bgSnap, bgSettings, overlay), (notifAccess, notifGlobal, notifCounts) ->
+        companionFlow,
+    ) { (summary, logCount, speechSnap), wakeSnap, (bgSnap, bgSettings, overlay), (notifAccess, notifGlobal, notifCounts), companionUi ->
         val caps = deviceActionExecutor.getCapabilities()
         val notifGranted = notificationPermissionChecker?.isGranted() ?: bgSnap.notificationPermissionGranted
         val micGranted = microphonePermissionManager?.isGranted()
@@ -198,6 +288,7 @@ class HomeViewModel(
             notificationGlobalSettings = notifGlobal,
             notificationAllowedAppsCount = notifCounts.first,
             notificationHistoryCount = notifCounts.second,
+            companion = companionUi,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -221,6 +312,7 @@ class HomeViewModel(
             notificationAccessSnapshot = notificationAccessChecker?.snapshot?.value ?: NotificationAccessSnapshot(),
             notificationGlobalSettings = notificationPreferencesRepository?.currentGlobalSettings()
                 ?: NotificationGlobalSettings(),
+            companion = CompanionHomeUiState(available = companionAvailable),
         ),
     )
 
@@ -237,7 +329,26 @@ class HomeViewModel(
                 }
             }
         }
+        morningBriefingOpenTrigger?.let { trigger ->
+            viewModelScope.launch {
+                var lastSeen = trigger.value
+                if (lastSeen > 0) {
+                    onOpenedFromMorningBriefingReminder()
+                }
+                trigger.collect { value ->
+                    if (value > lastSeen) {
+                        lastSeen = value
+                        onOpenedFromMorningBriefingReminder()
+                    }
+                }
+            }
+        }
         refreshCapabilities()
+    }
+
+    private fun onOpenedFromMorningBriefingReminder() {
+        overlayState.update { it.copy(highlightBriefing = true) }
+        refreshWeather()
     }
 
     fun refreshCapabilities() {
@@ -245,13 +356,90 @@ class HomeViewModel(
         speechRecognitionEngine.refreshPermissionStatus()
         wakeWordDetectionEngine?.refreshStatus()
         notificationAccessChecker?.refresh()
+        audioRouteMonitor?.refresh()
         backgroundAssistantRepository?.updateSnapshot { snap ->
             snap.copy(
                 notificationPermissionGranted = notificationPermissionChecker?.isGranted() ?: snap.notificationPermissionGranted,
                 microphonePermissionGranted = microphonePermissionManager?.isGranted() ?: snap.microphonePermissionGranted,
             )
         }
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1) }
         capabilitiesRefreshTick.value += 1
+    }
+
+    fun selectUsageMode(mode: AssistantUsageMode) {
+        val manager = usageModeManager ?: return
+        manager.selectMode(mode)
+        overlayState.update { it.copy(companionNotice = "${mode.displayName} active") }
+    }
+
+    fun toggleDiscreetPause() {
+        val manager = usageModeManager ?: return
+        val current = manager.currentSettings().activeMode
+        if (current == AssistantUsageMode.DISCREET) {
+            val restored = manager.exitDiscreetMode()
+            overlayState.update { it.copy(companionNotice = "Exited Discreet Mode -> ${restored.activeMode.shortLabel}") }
+            if (serviceController != null) {
+                onStartBackgroundAssistantClicked()
+            }
+        } else {
+            manager.selectMode(AssistantUsageMode.DISCREET)
+            overlayState.update { it.copy(companionNotice = "Discreet Mode enabled — listening paused & audio muted") }
+        }
+    }
+
+    fun refreshWeather() {
+        val repo = weatherRepository ?: return
+        viewModelScope.launch {
+            val locs = repo.current().locations
+            if (locs.containsKey(SavedLocationType.HOME)) {
+                repo.getWeather(SavedLocationType.HOME, forceNetwork = true)
+            }
+            if (locs.containsKey(SavedLocationType.UNIVERSITY)) {
+                repo.getWeather(SavedLocationType.UNIVERSITY, forceNetwork = true)
+            }
+        }
+    }
+
+    fun refreshMediaAndRoute() {
+        audioRouteMonitor?.refresh()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = null) }
+    }
+
+    fun mediaPlay() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.playMusic()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
+    }
+
+    fun mediaPause() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.pauseMusic()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
+    }
+
+    fun mediaNext() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.nextTrack()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
+    }
+
+    fun mediaPrevious() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.previousTrack()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
+    }
+
+    fun mediaVolumeUp() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.volumeUp()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
+    }
+
+    fun mediaVolumeDown() {
+        val mgr = mediaSessionControlManager ?: return
+        val outcome = mgr.volumeDown()
+        overlayState.update { it.copy(mediaTick = it.mediaTick + 1, companionNotice = outcome.spokenFeedback) }
     }
 
     fun onStartBackgroundAssistantClicked() {
@@ -374,6 +562,12 @@ class HomeViewModel(
             notificationAccessChecker: NotificationAccessChecker? = null,
             notificationPreferencesRepository: NotificationPreferencesRepository? = null,
             notificationHistoryRepository: NotificationHistoryRepository? = null,
+            usageModeManager: AssistantUsageModeManager? = null,
+            audioRouteMonitor: AudioRouteMonitor? = null,
+            weatherRepository: WeatherRepository? = null,
+            mediaSessionControlManager: MediaSessionControlManager? = null,
+            farFieldSettingsRepository: FarFieldSettingsRepository? = null,
+            morningBriefingOpenTrigger: StateFlow<Int>? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -391,8 +585,22 @@ class HomeViewModel(
                     notificationAccessChecker = notificationAccessChecker,
                     notificationPreferencesRepository = notificationPreferencesRepository,
                     notificationHistoryRepository = notificationHistoryRepository,
+                    usageModeManager = usageModeManager,
+                    audioRouteMonitor = audioRouteMonitor,
+                    weatherRepository = weatherRepository,
+                    mediaSessionControlManager = mediaSessionControlManager,
+                    farFieldSettingsRepository = farFieldSettingsRepository,
+                    morningBriefingOpenTrigger = morningBriefingOpenTrigger,
                 ) as T
             }
         }
     }
 }
+
+private data class CompanionRawTuple(
+    val modeSettings: UsageModeSettings,
+    val modePolicy: com.jarvis.assistant.companion.mode.SpokenOutputPolicy,
+    val route: AudioRouteState,
+    val weather: WeatherRepositoryState,
+    val farField: FarFieldSettings,
+)

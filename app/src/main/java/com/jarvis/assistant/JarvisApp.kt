@@ -46,6 +46,7 @@ import com.jarvis.assistant.core.design.JarvisThemeTokens
 import com.jarvis.assistant.navigation.JarvisDestination
 import com.jarvis.assistant.navigation.JarvisNavHost
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun JarvisApp(
@@ -67,6 +68,16 @@ fun JarvisApp(
     notificationPreferencesRepository: com.jarvis.assistant.notifications.prefs.NotificationPreferencesRepository? = null,
     notificationHistoryRepository: com.jarvis.assistant.notifications.data.NotificationHistoryRepository? = null,
     installedAppResolver: com.jarvis.assistant.device.apps.InstalledAppResolver? = null,
+    usageModeManager: com.jarvis.assistant.companion.mode.AssistantUsageModeManager? = null,
+    audioRouteMonitor: com.jarvis.assistant.companion.audio.AudioRouteMonitor? = null,
+    weatherRepository: com.jarvis.assistant.weather.WeatherRepository? = null,
+    morningBriefingScheduler: com.jarvis.assistant.weather.MorningBriefingScheduler? = null,
+    mediaSessionControlManager: com.jarvis.assistant.companion.media.MediaSessionControlManager? = null,
+    farFieldSettingsRepository: com.jarvis.assistant.speech.farfield.FarFieldSettingsRepository? = null,
+    switchableSpeechModelManager: com.jarvis.assistant.speech.farfield.SwitchableSpeechModelManager<*>? = null,
+    farFieldBenchmarkEngine: com.jarvis.assistant.speech.farfield.FarFieldBenchmarkEngine? = null,
+    morningBriefingOpenTrigger: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+    companionVoiceCommandHandler: com.jarvis.assistant.companion.voice.CompanionVoiceCommandHandler? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val needsContainer = commandRepository == null ||
@@ -85,7 +96,17 @@ fun JarvisApp(
         notificationAccessChecker == null ||
         notificationPreferencesRepository == null ||
         notificationHistoryRepository == null ||
-        installedAppResolver == null
+        installedAppResolver == null ||
+        usageModeManager == null ||
+        audioRouteMonitor == null ||
+        weatherRepository == null ||
+        morningBriefingScheduler == null ||
+        mediaSessionControlManager == null ||
+        farFieldSettingsRepository == null ||
+        switchableSpeechModelManager == null ||
+        farFieldBenchmarkEngine == null ||
+        morningBriefingOpenTrigger == null ||
+        companionVoiceCommandHandler == null
     val resolvedContainer = if (needsContainer) {
         androidx.compose.runtime.remember(context) {
             com.jarvis.assistant.di.JarvisAppContainer.getInstance(context)
@@ -110,10 +131,34 @@ fun JarvisApp(
     val activeNotifPrefsRepo = notificationPreferencesRepository ?: resolvedContainer?.notificationPreferencesRepository
     val activeNotifHistoryRepo = notificationHistoryRepository ?: resolvedContainer?.notificationHistoryRepository
     val activeInstalledAppResolver = installedAppResolver ?: resolvedContainer?.installedAppResolver
+    val activeUsageModeManager = usageModeManager ?: resolvedContainer?.usageModeManager
+    val activeAudioRouteMonitor = audioRouteMonitor ?: resolvedContainer?.audioRouteMonitor
+    val activeWeatherRepository = weatherRepository ?: resolvedContainer?.weatherRepository
+    val activeMorningScheduler = morningBriefingScheduler ?: resolvedContainer?.morningBriefingScheduler
+    val activeMediaControlManager = mediaSessionControlManager ?: resolvedContainer?.mediaSessionControlManager
+    val activeFarFieldSettingsRepo = farFieldSettingsRepository ?: resolvedContainer?.farFieldSettingsRepository
+    val activeSwitchableModelManager = switchableSpeechModelManager ?: resolvedContainer?.switchableSpeechModelManager
+    val activeFarFieldBenchmarkEngine = farFieldBenchmarkEngine ?: resolvedContainer?.farFieldBenchmarkEngine
+    val activeMorningTrigger = morningBriefingOpenTrigger ?: resolvedContainer?.morningBriefingOpenTrigger
+    val activeCompanionVoiceHandler = companionVoiceCommandHandler ?: resolvedContainer?.companionVoiceCommandHandler
 
     JarvisTheme {
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = navBackStackEntry?.destination?.route ?: JarvisDestination.HOME.route
+
+        if (activeCompanionVoiceHandler != null) {
+            val pendingOpenLab by activeCompanionVoiceHandler.pendingOpenVoiceAccuracyLab.collectAsStateWithLifecycle()
+            androidx.compose.runtime.LaunchedEffect(pendingOpenLab, currentRoute) {
+                if (pendingOpenLab) {
+                    if (currentRoute != com.jarvis.assistant.navigation.ROUTE_VOICE_ACCURACY_LAB) {
+                        navController.navigate(com.jarvis.assistant.navigation.ROUTE_VOICE_ACCURACY_LAB) {
+                            launchSingleTop = true
+                        }
+                    }
+                    activeCompanionVoiceHandler.acknowledgeOpenVoiceAccuracyLabRequest()
+                }
+            }
+        }
 
         val navigateToDestination: (JarvisDestination) -> Unit = { destination ->
             navController.navigate(destination.route) {
@@ -163,6 +208,15 @@ fun JarvisApp(
                             notificationPreferencesRepository = activeNotifPrefsRepo,
                             notificationHistoryRepository = activeNotifHistoryRepo,
                             installedAppResolver = activeInstalledAppResolver,
+                            usageModeManager = activeUsageModeManager,
+                            audioRouteMonitor = activeAudioRouteMonitor,
+                            weatherRepository = activeWeatherRepository,
+                            morningBriefingScheduler = activeMorningScheduler,
+                            mediaSessionControlManager = activeMediaControlManager,
+                            farFieldSettingsRepository = activeFarFieldSettingsRepo,
+                            switchableSpeechModelManager = activeSwitchableModelManager,
+                            farFieldBenchmarkEngine = activeFarFieldBenchmarkEngine,
+                            morningBriefingOpenTrigger = activeMorningTrigger,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
@@ -204,6 +258,15 @@ fun JarvisApp(
                                 notificationPreferencesRepository = activeNotifPrefsRepo,
                                 notificationHistoryRepository = activeNotifHistoryRepo,
                                 installedAppResolver = activeInstalledAppResolver,
+                                usageModeManager = activeUsageModeManager,
+                                audioRouteMonitor = activeAudioRouteMonitor,
+                                weatherRepository = activeWeatherRepository,
+                                morningBriefingScheduler = activeMorningScheduler,
+                                mediaSessionControlManager = activeMediaControlManager,
+                                farFieldSettingsRepository = activeFarFieldSettingsRepo,
+                                switchableSpeechModelManager = activeSwitchableModelManager,
+                                farFieldBenchmarkEngine = activeFarFieldBenchmarkEngine,
+                                morningBriefingOpenTrigger = activeMorningTrigger,
                             )
                         }
                     }

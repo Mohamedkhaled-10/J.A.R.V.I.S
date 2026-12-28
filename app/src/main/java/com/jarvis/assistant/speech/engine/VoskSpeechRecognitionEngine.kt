@@ -43,7 +43,10 @@ class VoskSpeechRecognitionEngine<M>(
     private val grammarAwareSessionFactory: ((M, Float, VoiceCommandGrammarSnapshot?) -> SpeechRecognizerSession)? = null,
     private val telemetryThrottleMs: Long = DEFAULT_UI_TELEMETRY_INTERVAL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val listeningAllowedChecker: (() -> Pair<Boolean, String?>)? = null,
 ) : SpeechRecognitionEngine {
+
+    private val switchableModelManager = modelManager as? com.jarvis.assistant.speech.farfield.SwitchableSpeechModelManager<M>
 
     private val _snapshot = MutableStateFlow(
         SpeechEngineSnapshot(
@@ -53,6 +56,9 @@ class VoskSpeechRecognitionEngine<M>(
             isModelLoaded = modelManager.isLoaded,
             permissionStatus = permissionManager.getStatus(),
             maxDurationMs = config.maxDurationMs,
+            availableModels = switchableModelManager?.discoverAvailableModels().orEmpty(),
+            activeModelTier = switchableModelManager?.activeTierSnapshot()
+                ?: com.jarvis.assistant.speech.farfield.SpeechModelTier.STANDARD,
         ),
     )
     override val snapshot: StateFlow<SpeechEngineSnapshot> = _snapshot.asStateFlow()
@@ -105,6 +111,8 @@ class VoskSpeechRecognitionEngine<M>(
                         elapsedMs = audio.elapsedMs,
                         maxDurationMs = audio.maxDurationMs,
                         silenceWarning = audio.silenceWarning,
+                        telemetry = audio.telemetry,
+                        lastCaptureStartupError = audio.lastCaptureStartupError ?: current.lastCaptureStartupError,
                     )
                 }
             }
@@ -262,8 +270,29 @@ class VoskSpeechRecognitionEngine<M>(
     }
 
     override fun startListening(): Boolean {
+        val gate = listeningAllowedChecker?.invoke()
+        if (gate != null && !gate.first) {
+            val msg = gate.second ?: "Microphone listening is blocked by active usage mode."
+            val startupError = com.jarvis.assistant.speech.farfield.CaptureStartupError(
+                kind = com.jarvis.assistant.speech.farfield.CaptureStartupErrorKind.AUDIO_SOURCE_UNAVAILABLE,
+                message = msg,
+            )
+            _snapshot.update {
+                it.copy(
+                    engineState = SpeechEngineState.ERROR,
+                    lastError = SpeechRecognitionError(SpeechErrorCode.AUDIO_IN_USE, msg),
+                    lastCaptureStartupError = startupError,
+                )
+            }
+            return false
+        }
+
         val perm = refreshPermissionStatus()
         if (perm != MicrophonePermissionStatus.GRANTED) {
+            val startupError = com.jarvis.assistant.speech.farfield.CaptureStartupError(
+                kind = com.jarvis.assistant.speech.farfield.CaptureStartupErrorKind.PERMISSION_UNAVAILABLE,
+                message = "Microphone permission is required for foreground voice testing.",
+            )
             _snapshot.update {
                 it.copy(
                     engineState = SpeechEngineState.REQUESTING_PERMISSION,
@@ -273,8 +302,9 @@ class VoskSpeechRecognitionEngine<M>(
                         } else {
                             SpeechErrorCode.PERMISSION_DENIED
                         },
-                        message = "Microphone permission is required for foreground voice testing.",
+                        message = startupError.message,
                     ),
+                    lastCaptureStartupError = startupError,
                 )
             }
             return false
@@ -346,6 +376,7 @@ class VoskSpeechRecognitionEngine<M>(
                 partialTranscript = "",
                 finalResult = null,
                 lastError = null,
+                lastCaptureStartupError = null,
                 audioLevel = 0f,
                 elapsedMs = 0L,
                 silenceWarning = false,
@@ -438,6 +469,62 @@ class VoskSpeechRecognitionEngine<M>(
         }
     }
 
+    override suspend fun switchModelTier(
+        tier: com.jarvis.assistant.speech.farfield.SpeechModelTier,
+    ): com.jarvis.assistant.speech.farfield.ModelSwitchResult? {
+        val manager = switchableModelManager ?: return null
+        _snapshot.update { it.copy(engineState = SpeechEngineState.LOADING_MODEL, lastError = null) }
+        val res = manager.switchToTier(tier) {
+            if (audioCaptureController.isRecording) {
+                audioCaptureController.cancelCapture()
+            }
+            closeActiveSession()
+            audioOwnershipCoordinator.release(AudioOwner.VOSK_STT)
+        }
+        val available = manager.discoverAvailableModels()
+        when (res) {
+            is com.jarvis.assistant.speech.farfield.ModelSwitchResult.Switched -> {
+                _snapshot.update {
+                    it.copy(
+                        engineState = SpeechEngineState.READY,
+                        modelId = res.activeModelId,
+                        isModelLoaded = true,
+                        modelAssetsPresent = true,
+                        availableModels = available,
+                        activeModelTier = res.activeTier,
+                        lastModelSwitchNote = "Active model: ${res.activeModelId}",
+                        lastError = null,
+                    )
+                }
+            }
+            is com.jarvis.assistant.speech.farfield.ModelSwitchResult.FallbackRestored -> {
+                _snapshot.update {
+                    it.copy(
+                        engineState = if (manager.isLoaded) SpeechEngineState.READY else SpeechEngineState.NOT_INITIALIZED,
+                        modelId = res.restoredModelId,
+                        isModelLoaded = manager.isLoaded,
+                        modelAssetsPresent = manager.isAssetModelPresent(),
+                        availableModels = available,
+                        activeModelTier = res.restoredTier,
+                        lastModelSwitchNote = "Restored ${res.restoredModelId}: ${res.reason}",
+                    )
+                }
+            }
+            is com.jarvis.assistant.speech.farfield.ModelSwitchResult.Failed -> {
+                _snapshot.update {
+                    it.copy(
+                        engineState = SpeechEngineState.ERROR,
+                        isModelLoaded = false,
+                        availableModels = available,
+                        lastError = res.error,
+                        lastModelSwitchNote = res.error.message,
+                    )
+                }
+            }
+        }
+        return res
+    }
+
     private fun handleCaptureCompletion(result: AudioCaptureResult) {
         when (result) {
             is AudioCaptureResult.Completed -> {
@@ -481,6 +568,7 @@ class VoskSpeechRecognitionEngine<M>(
                         grammarStatus = recognized?.grammarStatus ?: it.grammarStatus,
                         grammarPhraseCount = recognized?.grammarPhraseCount ?: it.grammarPhraseCount,
                         grammarError = recognized?.grammarError ?: it.grammarError,
+                        telemetry = result.telemetry,
                     )
                 }
             }
@@ -507,6 +595,7 @@ class VoskSpeechRecognitionEngine<M>(
                         audioLevel = 0f,
                         silenceWarning = false,
                         lastError = result.error,
+                        lastCaptureStartupError = result.startupError ?: it.lastCaptureStartupError,
                     )
                 }
             }

@@ -420,7 +420,6 @@ class Phase10PrivacyHardeningTest {
         assertTrue(requested.containsAll(expectedAppPerms))
         assertFalse(requested.contains(Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE))
         listOf(
-            "android.permission.INTERNET",
             "android.permission.QUERY_ALL_PACKAGES",
             "android.permission.READ_SMS",
             "android.permission.READ_CALL_LOG",
@@ -428,6 +427,10 @@ class Phase10PrivacyHardeningTest {
             "android.permission.SYSTEM_ALERT_WINDOW",
             "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             "android.permission.SCHEDULE_EXACT_ALARM",
+            "android.permission.USE_EXACT_ALARM",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.MEDIA_CONTENT_CONTROL",
         ).forEach { forbidden ->
             assertFalse("Forbidden permission present: $forbidden", requested.contains(forbidden))
         }
